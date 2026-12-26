@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ func TestPRIntentReadsTheWhyElseTheOpeningParagraph(t *testing.T) {
 		{"why section", "Intro line.\n\n## Why\nRetries double-charge.\nIt cost a refund.\n\n## Summary\n- keys", "Retries double-charge.\nIt cost a refund."},
 		{"why with colon, deeper heading dropped", "# Why:\nBecause.\n### Detail\nMore.\n# Summary\nx", "Because.\nMore."},
 		{"opening paragraph", "Retries reuse the key\nso writes land once.\n\nSecond paragraph.", "Retries reuse the key so writes land once."},
+		{"a fence inside a comment is not code", "<!--\n```\nhint\n```\n-->\nThe real reason.", "The real reason."},
 		{"skips comment, heading, code and tasks", "<!-- template\nhint -->\n# Title\n```\ncode\n```\n- [ ] tested\nThe real reason.", "The real reason."},
 		{"empty", "", ""},
 	} {
@@ -240,5 +242,159 @@ func TestAnswerToMatchesEachQuestionToItsOwnReply(t *testing.T) {
 	}
 	if got := answerTo(delta, "what about the lock?"); got != "" {
 		t.Errorf("second question read %q before its reply", got)
+	}
+}
+
+func TestPRSectionsReadEachSectionWhateverItsHeading(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       [prSectionCount]string
+	}{
+		{"house headings", "## Why\nW.\n## Summary\n- S\n## Risks\nR.\n## Tradeoffs\nT.\n## Test plan\n- [x] go test",
+			[prSectionCount]string{"W.", "- S", "R.", "T.", "- [x] go test"}},
+		{"levels, case, colons and variants", "# WHY:\nW.\n### What changed\nS.\n# risks\nR.\n#### Trade-offs:\nT.\n## Testing\nran it",
+			[prSectionCount]string{"W.", "S.", "R.", "T.", "ran it"}},
+		{"bold labels", "**Why:** W.\n\n**Summary**\nS.\n\n**Risks:** none\n\n**What** it does is fine.",
+			[prSectionCount]string{"W.", "S.", "none\n\n**What** it does is fine."}},
+		{"an unknown heading ends the section above it", "## Risks\nR.\n## Screenshots\nimg\n### Tradeoffs\nT.",
+			[prSectionCount]string{"", "", "R.", "T."}},
+		{"a deeper unknown heading stays inside", "## Test plan\n### Unit\n- [ ] a\n## Notes\nx",
+			[prSectionCount]string{"", "", "", "", "- [ ] a"}},
+		{"comments and code are not headings", "<!--\n## Risks\n-->\n## Summary\n```\n## Risks\n```",
+			[prSectionCount]string{"", "```\n## Risks\n```"}},
+		{"a fence inside a comment is not code", "## Risks\n<!--\n```\nTemplate risk.\n```\n-->\nR.\n```\n<!-- kept -->\n```",
+			[prSectionCount]string{"", "", "R.\n```\n<!-- kept -->\n```"}},
+		{"a sparse description", "Just a fix.", [prSectionCount]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prSections(tc.body); got != tc.want {
+				t.Errorf("prSections = %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// landingRows is the Review tab's text above the diff, one string per row.
+func landingRows(m *Model, r store.ReviewRequest, width int) string {
+	got := landingText(m, r, width)
+	if at := strings.Index(got, "── Files changed"); at >= 0 {
+		got = got[:at]
+	}
+	return got
+}
+
+// Every section shows with its label: the description's text when it has
+// one, a quiet "not in this PR's description" when it does not.
+func TestReviewLandingShowsFiveSectionsFromTheDescription(t *testing.T) {
+	m := buildModel(t)
+	review, detail := landingReview(m)
+	detail.Body = "## Why\nRetries double-charge.\n\n## Summary\n- Writes carry a key.\n\n## Risks\nA cold cache is slower."
+	got := landingRows(m, review, 100)
+	for _, want := range []string{
+		"Retries double-charge.", "Summary    • Writes carry a key.", "Risks      A cold cache is slower.",
+		"Tradeoffs  not in this PR's description", "Test plan  not in this PR's description",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("landing lacks %q:\n%s", want, got)
+		}
+	}
+	for _, l := range m.reviewsPR().landingBody(100).lines {
+		if strings.Contains(spanText(l), sectionMissing) && l[len(l)-1].Tone != toneDim {
+			t.Errorf("a missing section is not muted: %#v", l)
+		}
+	}
+
+	detail.Body = "Just a fix."
+	got = landingRows(m, review, 100)
+	for _, label := range []string{"Summary", "Risks", "Tradeoffs", "Test plan"} {
+		if !strings.Contains(got, label+spaces(prSectionLabelWidth-len(label))+sectionMissing) {
+			t.Errorf("a sparse description hid %s:\n%s", label, got)
+		}
+	}
+}
+
+// Before the description arrives every section says it is loading rather
+// than missing.
+func TestReviewLandingSaysTheSectionsAreLoading(t *testing.T) {
+	m := buildModel(t)
+	review, _ := landingReview(m)
+	m.reviewsPR().cache.details = map[string]*forge.PRDetail{}
+	got := landingRows(m, review, 100)
+	for _, label := range prSectionLabels {
+		if !strings.Contains(got, label+spaces(prSectionLabelWidth-len(label))+"the description is still loading") {
+			t.Errorf("%s does not say the description is loading:\n%s", label, got)
+		}
+	}
+	if strings.Contains(got, sectionMissing) {
+		t.Errorf("a loading description read as missing:\n%s", got)
+	}
+}
+
+// A summary stops at 8 lines and a test plan at 5, each cut marked where it
+// falls and pointed to the whole description; the test plan still keeps
+// every unchecked task. Risks and tradeoffs are never cut.
+func TestReviewLandingCapsSectionsButKeepsUncheckedTasks(t *testing.T) {
+	m := buildModel(t)
+	review, detail := landingReview(m)
+	var summary, risks, tradeoffs strings.Builder
+	for i := 1; i <= 12; i++ {
+		n := strconv.Itoa(i)
+		summary.WriteString("- s" + n + "\n")
+		risks.WriteString("- r" + n + "\n")
+		tradeoffs.WriteString("- t" + n + "\n")
+	}
+	detail.Body = "## Summary\n" + summary.String() + "\n## Risks\n" + risks.String() +
+		"\n## Tradeoffs\n" + tradeoffs.String() + "\n## Test plan\n" +
+		"- [x] a\n- [x] b\n- [x] c\n- [x] d\n- [x] e\n- [x] f\n- [ ] load test\n- [ ] staging run"
+	got := landingRows(m, review, 100)
+	for _, cut := range []string{"• s9", "✓ f"} {
+		if strings.Contains(got, cut) {
+			t.Errorf("a long section was not capped: %q shows\n%s", cut, got)
+		}
+	}
+	for _, want := range []string{"• s8…", "✓ e…", "• r12\n", "• t12\n", "[ ] load test\n", "[ ] staging run\n",
+		"the whole description on Conversation"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("landing lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+// A task written over several lines is one task: past the cap, an unchecked
+// one keeps the instruction on its continuation lines.
+func TestSectionItemsJoinATasksContinuationLines(t *testing.T) {
+	items := sectionItems("- [x] a\n- [ ] On staging:\n  run the load test\n- [x] b\n\nAfter.")
+	want := []sectionItem{
+		{text: "✓ a"}, {text: "[ ] On staging: run the load test", unchecked: true}, {text: "✓ b"}, {text: "After."},
+	}
+	if !slices.Equal(items, want) {
+		t.Fatalf("sectionItems = %#v; want %#v", items, want)
+	}
+	rows, _ := sectionRows("Test plan", "- [x] a\n- [x] b\n- [x] c\n- [x] d\n- [x] e\n- [x] f\n- [ ] On staging:\n  run the load test", 100, prSectionCaps[sectionTestPlan])
+	var text []string
+	for _, row := range rows {
+		text = append(text, spanText(row))
+	}
+	if got := strings.Join(text, "\n"); !strings.Contains(got, "[ ] On staging: run the load test") {
+		t.Errorf("the capped test plan dropped the task's instruction:\n%s", got)
+	}
+}
+
+// The brief's risks are the reviewer's and the description's the author's:
+// both show, each under its own label.
+func TestReviewLandingKeepsTheReviewersRisksApartFromTheAuthors(t *testing.T) {
+	m := buildModel(t)
+	review, detail := landingReview(m)
+	detail.Body = "## Risks\nThe author's worry."
+	review.Brief = &store.PRBrief{
+		Repo: review.Repo, Number: 1, HeadSHA: review.HeadSHA, Summary: "s", Relevance: store.RelevanceLive,
+		Risks: "The reviewer's worry.", NextStep: "n",
+	}
+	m.reviews = []store.ReviewRequest{review}
+	got := landingRows(m, review, 100)
+	for _, want := range []string{"Risks      The author's worry.", "Reviewer's risks: The reviewer's worry."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("landing lacks %q:\n%s", want, got)
+		}
 	}
 }

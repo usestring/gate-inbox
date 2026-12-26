@@ -67,7 +67,13 @@ func PRs() []PR {
 			Number: 412, Title: "Add CSV export to billing", Author: "alex",
 			Head: "412f6e7d8c9b0", Additions: 86, Deletions: 12, ChangedFiles: 4,
 			Checks: "SUCCESS",
-			Body:   "Finance currently exports invoices with a hand-run script. This adds `GET /billing/export.csv`, writes rows through `encoding/csv`, and covers the header and escaping cases with tests.",
+			Body: "## Why\nFinance currently exports invoices with a hand-run script. A missed run delays the month's close.\n\n" +
+				"## Summary\n- Adds `GET /billing/export.csv`, behind the existing billing role.\n- Writes rows through `encoding/csv` so commas and quotes escape.\n\n" +
+				"## Risks\nA large month streams for a while; the handler holds no lock while it does.\n\n" +
+				"## Trade-offs\nOne CSV shape for now. Finance asked for no column choice yet.\n\n" +
+				"## Testing\n- [x] `go test ./billing` covers the header and escaping\n- [x] an empty month writes only the header\n" +
+				"- [x] a request without the billing role gets 403\n- [x] commas, quotes and newlines round-trip\n" +
+				"- [x] a 50,000-row month streams under a second\n- [x] `go vet ./...` is clean\n- [ ] export a full month on staging",
 			Comments: []forge.PRComment{
 				{Author: "priya", Body: "Can this reuse the audit writer's paging?", At: time.Date(2026, 11, 28, 15, 4, 0, 0, time.UTC)},
 			},
@@ -488,7 +494,7 @@ func BriefFor(number int) (Brief, bool) {
 	if !ok {
 		return Brief{}, false
 	}
-	intent, _, _ := strings.Cut(pr.Body, ". ")
+	intent, _, _ := strings.Cut(strings.TrimPrefix(pr.Body, "## Why\n"), ". ")
 	risks := "none beyond the diff itself"
 	if len(pr.Threads) > 0 && !pr.Threads[0].Resolved {
 		risks = "an unresolved thread on " + pr.Threads[0].Path

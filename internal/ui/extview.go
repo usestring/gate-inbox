@@ -384,7 +384,11 @@ func (m *Model) extensionViewHint() [][2]string {
 	return append(hint, closing...)
 }
 
-const toneSecondaryAccent Tone = ToneBad + 1
+const (
+	toneSecondaryAccent Tone = ToneBad + 1 + iota
+	// toneDim is quieter than ToneMuted, which is the theme's body text.
+	toneDim
+)
 
 type viewStyleKey struct {
 	tone Tone
@@ -400,6 +404,7 @@ func viewStyles() map[viewStyleKey]fastStyle {
 		ToneWarn:            lipgloss.NewStyle().Foreground(statusColor(status.Waiting)),
 		ToneBad:             lipgloss.NewStyle().Foreground(statusColor(status.Errored)),
 		toneSecondaryAccent: lipgloss.NewStyle().Foreground(colorAccent2),
+		toneDim:             lipgloss.NewStyle().Foreground(colorDim),
 	}
 	out := make(map[viewStyleKey]fastStyle, 2*len(colors))
 	for tone, style := range colors {

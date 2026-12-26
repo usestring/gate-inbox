@@ -1,11 +1,13 @@
 package ui
 
 // The Review tab: the screen a pull request opens on, by triage or by hand.
-// It reads top to bottom the way a review goes: why the change exists, what
-// the briefing found, the checks, the answers to the operator's questions,
-// then the diff itself, all in one scroll. Nothing on it waits for an agent:
-// the intent comes from the pull request's own description until a brief
-// says it better, and a briefing still being written is one line.
+// It reads top to bottom the way a review goes: why the change exists, the
+// author's summary, risks, tradeoffs and test plan, what the briefing found,
+// the checks, the answers to the operator's questions, then the diff itself,
+// all in one scroll. Nothing on it waits for an agent: the sections come from
+// the pull request's own description until a brief says it better, and a
+// briefing still being written is one line. Every section keeps its row even
+// when the description lacks it, so a reviewer sees what the author skipped.
 
 import (
 	"strconv"
@@ -42,61 +44,12 @@ func onOff(on bool) string {
 const landingIntentLines = 5
 
 // prIntent is why a pull request exists in its author's words: its Why
-// section, else its opening paragraph. Headings, code, HTML comments and
-// task lists are not an opening paragraph.
+// section, else the paragraph it opens on.
 func prIntent(body string) string {
-	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-	fence, comment := "", false
-	var why, opening []string
-	inWhy, whyLevel, openingDone := false, 0, false
-	for _, line := range lines {
-		var code bool
-		fence, code = markdownFence(line, fence)
-		trimmed := strings.TrimSpace(line)
-		if comment || strings.HasPrefix(trimmed, "<!--") {
-			comment = !strings.Contains(trimmed, "-->")
-			continue
-		}
-		if !code {
-			if heading := mdHeadingRe.FindStringSubmatch(line); heading != nil {
-				level := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
-				if inWhy && level <= whyLevel {
-					break
-				}
-				if strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(heading[1]), ":"), "why") {
-					inWhy, whyLevel = true, level
-					continue
-				}
-				if !inWhy && len(opening) > 0 {
-					openingDone = true
-				}
-				continue
-			}
-		}
-		if inWhy {
-			why = append(why, line)
-			continue
-		}
-		if openingDone || code || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			if len(opening) > 0 {
-				openingDone = true
-			}
-			continue
-		}
-		switch {
-		case trimmed == "":
-			if len(opening) > 0 {
-				openingDone = true
-			}
-		case mdTaskRe.MatchString(strings.TrimLeft(trimmed, "-*+ ")):
-		default:
-			opening = append(opening, trimmed)
-		}
+	if why := prSections(body)[sectionWhy]; why != "" {
+		return why
 	}
-	if text := strings.TrimSpace(strings.Join(why, "\n")); text != "" {
-		return text
-	}
-	return strings.Join(opening, " ")
+	return prOpening(body)
 }
 
 // reviewIntent is why r's change exists: the brief's account once the
@@ -134,6 +87,13 @@ func (v *reviewsView) landingBody(width int) filesBody {
 		}
 	}
 
+	absent := "the description is still loading"
+	if detail != nil {
+		absent = sectionMissing
+	} else if v.cache.failed[key] != "" && !v.cache.fetching[key] {
+		absent = "the description could not load"
+	}
+	whole := "the whole description on Conversation (" + m.tightCap(keymap.ContextReviewPage, keymap.ReviewConversation) + ")"
 	intent, from := m.reviewIntent(r, detail)
 	switch {
 	case intent != "":
@@ -148,11 +108,32 @@ func (v *reviewsView) landingBody(width int) filesBody {
 		out = out[:len(out)-1]
 		note := from
 		if cut {
-			note += " · the whole of it on Conversation (" + m.tightCap(keymap.ContextReviewPage, keymap.ReviewConversation) + ")"
+			note += " · " + whole
 		}
 		out = append(out, []Span{{Text: "  " + note, Tone: ToneMuted}})
-	case detail != nil:
-		wrap("Why: the description does not say, and no brief has yet.", ToneWarn, false)
+	default:
+		out = append(out, sectionAbsent(prSectionLabels[sectionWhy], absent))
+	}
+	var sections [prSectionCount]string
+	if detail != nil {
+		sections = prSections(detail.Body)
+	}
+	anyCut := false
+	for section := sectionSummary; section < prSectionCount; section++ {
+		label := prSectionLabels[section]
+		if sections[section] == "" {
+			out = append(out, sectionAbsent(label, absent))
+			continue
+		}
+		rows, cut := sectionRows(label, sections[section], min(width, 80), prSectionCaps[section])
+		if len(rows) == 0 {
+			out = append(out, sectionAbsent(label, sectionMissing))
+		}
+		out = append(out, rows...)
+		anyCut = anyCut || cut
+	}
+	if anyCut {
+		out = append(out, []Span{{Text: spaces(prSectionLabelWidth) + "… " + whole, Tone: toneDim}})
 	}
 	out = append(out, nil)
 

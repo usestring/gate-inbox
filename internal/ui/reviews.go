@@ -820,7 +820,7 @@ func briefEntries(b *store.PRBrief) []briefEntry {
 	}
 	out = append(out, briefEntry{text: cleanText(relevance), tone: relevanceTone(b.Relevance)})
 	for _, field := range [][2]string{
-		{"Risks", b.Risks}, {"Conflicts", b.Conflicts}, {"Split", b.Split}, {"Status", b.Status},
+		{"Reviewer's risks", b.Risks}, {"Conflicts", b.Conflicts}, {"Split", b.Split}, {"Status", b.Status},
 	} {
 		if field[1] != "" {
 			out = append(out, briefEntry{text: cleanText(field[0] + ": " + field[1]), tone: ToneMuted})

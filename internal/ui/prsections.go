@@ -203,8 +203,10 @@ func sectionItems(text string) []sectionItem {
 					item.text = "✓ " + task[2]
 				}
 			}
+			// The item's next lines continue it, as markdown reads them, so
+			// an unchecked task keeps its instruction.
 			items = append(items, item)
-			paragraph = false
+			paragraph = true
 			continue
 		}
 		if paragraph {

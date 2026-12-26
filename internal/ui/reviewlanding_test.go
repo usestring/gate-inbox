@@ -357,6 +357,26 @@ func TestReviewLandingCapsSectionsButKeepsUncheckedTasks(t *testing.T) {
 	}
 }
 
+// A task written over several lines is one task: past the cap, an unchecked
+// one keeps the instruction on its continuation lines.
+func TestSectionItemsJoinATasksContinuationLines(t *testing.T) {
+	items := sectionItems("- [x] a\n- [ ] On staging:\n  run the load test\n- [x] b\n\nAfter.")
+	want := []sectionItem{
+		{text: "✓ a"}, {text: "[ ] On staging: run the load test", unchecked: true}, {text: "✓ b"}, {text: "After."},
+	}
+	if !slices.Equal(items, want) {
+		t.Fatalf("sectionItems = %#v; want %#v", items, want)
+	}
+	rows, _ := sectionRows("Test plan", "- [x] a\n- [x] b\n- [x] c\n- [ ] On staging:\n  run the load test", 100)
+	var text []string
+	for _, row := range rows {
+		text = append(text, spanText(row))
+	}
+	if got := strings.Join(text, "\n"); !strings.Contains(got, "[ ] On staging: run the load test") {
+		t.Errorf("the capped test plan dropped the task's instruction:\n%s", got)
+	}
+}
+
 // The brief's risks are the reviewer's and the description's the author's:
 // both show, each under its own label.
 func TestReviewLandingKeepsTheReviewersRisksApartFromTheAuthors(t *testing.T) {

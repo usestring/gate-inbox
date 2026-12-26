@@ -159,9 +159,11 @@ func prOpening(body string) string {
 	return strings.Join(opening, " ")
 }
 
-// landingSectionLines caps each section below the Why box, so the five of
-// them and the diff still start on the first screen.
-const landingSectionLines = 3
+// prSectionCaps is how many lines each section below the Why box shows, 0
+// for all of them. Risks and tradeoffs are what a reviewer decides on, so
+// they are never cut; a summary and a test plan can run long, so they stop
+// short of pushing the diff off the first screens.
+var prSectionCaps = [prSectionCount]int{sectionSummary: 8, sectionTestPlan: 5}
 
 // prSectionLabelWidth is the column the sections' text starts in.
 const prSectionLabelWidth = len("Test plan") + 2
@@ -215,12 +217,16 @@ func sectionItems(text string) []sectionItem {
 	return items
 }
 
-// sectionRows is one labelled section drawn width wide: its first lines,
-// capped, then every unchecked task the cap passed over, so a test plan
-// never hides what is left to do. cut says whether anything was left out.
-func sectionRows(label, text string, width int) (rows [][]Span, cut bool) {
+// sectionRows is one labelled section drawn width wide: its first limit
+// lines (all of them for 0), then every unchecked task the cap passed over,
+// so a test plan never hides what is left to do. The line before each gap
+// ends in "…", and cut says whether there was one.
+func sectionRows(label, text string, width, limit int) (rows [][]Span, cut bool) {
 	column := max(width-prSectionLabelWidth, 10)
-	shown := 0
+	if limit > 0 {
+		column-- // room for the "…" a cut line ends in
+	}
+	shown, skipping := 0, false
 	row := func(part string, tone Tone) {
 		head := Span{Text: spaces(prSectionLabelWidth)}
 		if len(rows) == 0 {
@@ -235,12 +241,16 @@ func sectionRows(label, text string, width int) (rows [][]Span, cut bool) {
 			tone = ToneWarn
 		}
 		for _, part := range parts {
-			if shown >= landingSectionLines && !item.unchecked {
-				cut = true
+			if limit > 0 && shown >= limit && !item.unchecked {
+				if !skipping && len(rows) > 0 {
+					rows[len(rows)-1][1].Text += "…"
+				}
+				cut, skipping = true, true
 				break
 			}
 			row(part, tone)
 			shown++
+			skipping = false
 		}
 	}
 	return rows, cut

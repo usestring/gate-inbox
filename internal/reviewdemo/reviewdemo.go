@@ -71,7 +71,9 @@ func PRs() []PR {
 				"## Summary\n- Adds `GET /billing/export.csv`, behind the existing billing role.\n- Writes rows through `encoding/csv` so commas and quotes escape.\n\n" +
 				"## Risks\nA large month streams for a while; the handler holds no lock while it does.\n\n" +
 				"## Trade-offs\nOne CSV shape for now. Finance asked for no column choice yet.\n\n" +
-				"## Testing\n- [x] `go test ./billing` covers the header and escaping\n- [ ] export a full month on staging",
+				"## Testing\n- [x] `go test ./billing` covers the header and escaping\n- [x] an empty month writes only the header\n" +
+				"- [x] a request without the billing role gets 403\n- [x] commas, quotes and newlines round-trip\n" +
+				"- [x] a 50,000-row month streams under a second\n- [x] `go vet ./...` is clean\n- [ ] export a full month on staging",
 			Comments: []forge.PRComment{
 				{Author: "priya", Body: "Can this reuse the audit writer's paging?", At: time.Date(2026, 11, 28, 15, 4, 0, 0, time.UTC)},
 			},

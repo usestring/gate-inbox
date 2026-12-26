@@ -125,7 +125,7 @@ func (v *reviewsView) landingBody(width int) filesBody {
 			out = append(out, sectionAbsent(label, absent))
 			continue
 		}
-		rows, cut := sectionRows(label, sections[section], min(width, 80))
+		rows, cut := sectionRows(label, sections[section], min(width, 80), prSectionCaps[section])
 		if len(rows) == 0 {
 			out = append(out, sectionAbsent(label, sectionMissing))
 		}

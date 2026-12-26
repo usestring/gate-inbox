@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -326,18 +327,30 @@ func TestReviewLandingSaysTheSectionsAreLoading(t *testing.T) {
 	}
 }
 
-// A long section is cut with a pointer to the whole description, and a
-// test plan keeps every unchecked task however long it runs.
+// A summary stops at 8 lines and a test plan at 5, each cut marked where it
+// falls and pointed to the whole description; the test plan still keeps
+// every unchecked task. Risks and tradeoffs are never cut.
 func TestReviewLandingCapsSectionsButKeepsUncheckedTasks(t *testing.T) {
 	m := buildModel(t)
 	review, detail := landingReview(m)
-	detail.Body = "## Summary\n- one\n- two\n- three\n- four\n- five\n\n## Test plan\n" +
-		"- [x] a\n- [x] b\n- [x] c\n- [x] d\n- [ ] load test\n- [ ] staging run"
-	got := landingRows(m, review, 100)
-	if strings.Contains(got, "• four") || strings.Contains(got, "✓ d") {
-		t.Errorf("a long section was not capped:\n%s", got)
+	var summary, risks, tradeoffs strings.Builder
+	for i := 1; i <= 12; i++ {
+		n := strconv.Itoa(i)
+		summary.WriteString("- s" + n + "\n")
+		risks.WriteString("- r" + n + "\n")
+		tradeoffs.WriteString("- t" + n + "\n")
 	}
-	for _, want := range []string{"• three", "[ ] load test", "[ ] staging run", "the whole description on Conversation"} {
+	detail.Body = "## Summary\n" + summary.String() + "\n## Risks\n" + risks.String() +
+		"\n## Tradeoffs\n" + tradeoffs.String() + "\n## Test plan\n" +
+		"- [x] a\n- [x] b\n- [x] c\n- [x] d\n- [x] e\n- [x] f\n- [ ] load test\n- [ ] staging run"
+	got := landingRows(m, review, 100)
+	for _, cut := range []string{"• s9", "✓ f"} {
+		if strings.Contains(got, cut) {
+			t.Errorf("a long section was not capped: %q shows\n%s", cut, got)
+		}
+	}
+	for _, want := range []string{"• s8…", "✓ e…", "• r12\n", "• t12\n", "[ ] load test\n", "[ ] staging run\n",
+		"the whole description on Conversation"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("landing lacks %q:\n%s", want, got)
 		}

@@ -22,6 +22,7 @@ func TestPRIntentReadsTheWhyElseTheOpeningParagraph(t *testing.T) {
 		{"why section", "Intro line.\n\n## Why\nRetries double-charge.\nIt cost a refund.\n\n## Summary\n- keys", "Retries double-charge.\nIt cost a refund."},
 		{"why with colon, deeper heading dropped", "# Why:\nBecause.\n### Detail\nMore.\n# Summary\nx", "Because.\nMore."},
 		{"opening paragraph", "Retries reuse the key\nso writes land once.\n\nSecond paragraph.", "Retries reuse the key so writes land once."},
+		{"a fence inside a comment is not code", "<!--\n```\nhint\n```\n-->\nThe real reason.", "The real reason."},
 		{"skips comment, heading, code and tasks", "<!-- template\nhint -->\n# Title\n```\ncode\n```\n- [ ] tested\nThe real reason.", "The real reason."},
 		{"empty", "", ""},
 	} {
@@ -261,6 +262,8 @@ func TestPRSectionsReadEachSectionWhateverItsHeading(t *testing.T) {
 			[prSectionCount]string{"", "", "", "", "- [ ] a"}},
 		{"comments and code are not headings", "<!--\n## Risks\n-->\n## Summary\n```\n## Risks\n```",
 			[prSectionCount]string{"", "```\n## Risks\n```"}},
+		{"a fence inside a comment is not code", "## Risks\n<!--\n```\nTemplate risk.\n```\n-->\nR.\n```\n<!-- kept -->\n```",
+			[prSectionCount]string{"", "", "R.\n```\n<!-- kept -->\n```"}},
 		{"a sparse description", "Just a fix.", [prSectionCount]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

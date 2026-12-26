@@ -86,13 +86,15 @@ func prSections(body string) [prSectionCount]string {
 	current, level := prSection(-1), 0
 	fence, comment := "", false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		var code bool
-		fence, code = markdownFence(line, fence)
+		// A comment is read before the fence, so a fence inside one is not
+		// code; a comment inside a real block is.
 		trimmed := strings.TrimSpace(line)
-		if !code && (comment || strings.HasPrefix(trimmed, "<!--")) {
+		if fence == "" && (comment || strings.HasPrefix(trimmed, "<!--")) {
 			comment = !strings.Contains(trimmed, "-->")
 			continue
 		}
+		var code bool
+		fence, code = markdownFence(line, fence)
 		if !code {
 			if heading := mdHeadingRe.FindStringSubmatch(line); heading != nil {
 				headingLevel := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
@@ -128,13 +130,13 @@ func prOpening(body string) string {
 	fence, comment := "", false
 	var opening []string
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		var code bool
-		fence, code = markdownFence(line, fence)
 		trimmed := strings.TrimSpace(line)
-		if comment || strings.HasPrefix(trimmed, "<!--") {
+		if fence == "" && (comment || strings.HasPrefix(trimmed, "<!--")) {
 			comment = !strings.Contains(trimmed, "-->")
 			continue
 		}
+		var code bool
+		fence, code = markdownFence(line, fence)
 		if !code {
 			if heading := mdHeadingRe.FindStringSubmatch(line); heading != nil {
 				if _, ok := prSectionName(heading[1]); ok || len(opening) > 0 {

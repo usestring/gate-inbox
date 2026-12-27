@@ -42,6 +42,7 @@ func cloneConfig(cfg Config) Config {
 	out.Delivery.Coalesce = clonePtr(cfg.Delivery.Coalesce)
 	out.Delivery.DeliveryFailures = clonePtr(cfg.Delivery.DeliveryFailures)
 	out.Delivery.TaskCompletions = clonePtr(cfg.Delivery.TaskCompletions)
+	out.Delivery.IdleCompactions = clonePtr(cfg.Delivery.IdleCompactions)
 	out.Hogs.Enabled = clonePtr(cfg.Hogs.Enabled)
 	out.Hogs.CPU = cloneHogTiers(cfg.Hogs.CPU)
 	out.Hogs.Memory = cloneHogTiers(cfg.Hogs.Memory)

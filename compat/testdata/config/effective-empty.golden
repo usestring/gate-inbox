@@ -24,6 +24,7 @@ default  delivery.child_dialogs = <unset>
 default  delivery.child_rests = <unset>
 default  delivery.coalesce = <unset>
 default  delivery.delivery_failures = <unset>
+default  delivery.idle_compactions = <unset>
 default  delivery.task_completions = <unset>
 default  editor = ""
 default  extensions = {}

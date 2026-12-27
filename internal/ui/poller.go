@@ -1306,6 +1306,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						limitContinuations++
 						sent = true
 					}
+					if continued, err := p.maybeContinueIdleCompaction(sessions[i], sessions, heads, capture, clean, derived, agentAlive, !sent && limitContinuations < limitRecoveriesPerPass, now); err != nil {
+						return errMsg{err}
+					} else if continued {
+						limitContinuations++
+						sent = true
+					}
 
 					// Launch inputs and limit recovery go first; a
 					// message from another agent waits its turn behind them.

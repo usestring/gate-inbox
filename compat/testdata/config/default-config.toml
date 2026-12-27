@@ -36,6 +36,10 @@ poll_interval = "2s"
 # child_rests = true
 # task_completions = true
 # delivery_failures = true
+# After Claude Code compacts a resting session that still had background
+# tasks or live child sessions, type it one prompt to check on them and
+# carry on. Set it false to leave such sessions alone.
+# idle_compactions = true
 
 # Save Finish check candidates locally for review. closeout also checks
 # Codex rows and sorts each finished session: one that looks complete is

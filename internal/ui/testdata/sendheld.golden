@@ -437,6 +437,7 @@ testdata/claude-stepper-first-step.txt	claude	rule=waiting questions=true screen
 testdata/claude-stepper-second-question.txt	claude	rule=waiting questions=true screen=true standing=true held=true
 testdata/claude-stepper-second-step.txt	claude	rule=waiting questions=true screen=true standing=true held=true
 testdata/claude-stepper-submit-review.txt	claude	rule=waiting questions=true screen=true standing=false held=true
+testdata/claude-tail-under-compaction.txt	claude	rule=- questions=false screen=false standing=false held=false
 testdata/codex-live-frame.txt	codex	rule=- questions=false screen=false standing=false held=false
 testdata/opencode-question-dialog.txt	opencode	rule=waiting questions=false screen=false standing=false held=true
 testdata/pi-finished.txt	pi	rule=- questions=false screen=false standing=false held=false

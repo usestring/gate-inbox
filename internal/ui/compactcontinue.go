@@ -22,11 +22,10 @@ import (
 // Claude Code compacts a resting conversation on its own about an hour after
 // its turn ends, before the prompt cache expires, and then sits at its prompt.
 // Live 2026-12-27, one session compacted with three background PR watchers
-// still running and nothing woke it until the operator came back; another
-// read working for hours over a shell it had stopped looking at. Claude wakes
-// itself when a background task ends, but a summary written over the context
-// that started the task does not always know what to do with the result, and
-// a parent waiting on children gets no wake at all until they report.
+// still running and sat untouched until the operator came back. Claude wakes
+// itself only when a background task ends, so a watcher that died, or work
+// the summary left half done, waits on a person; a parent resting on its
+// children waits until one of them reports.
 //
 // So the board follows an idle compaction of a session that still had work
 // pending with one short prompt. Pending is read from what survived the

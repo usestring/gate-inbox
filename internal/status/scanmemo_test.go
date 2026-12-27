@@ -45,6 +45,7 @@ func matcherFields(tr *toolRules) []**matcher {
 		&tr.blockedLine, &tr.trailingNote, &tr.arrowDialog, &tr.stepRow,
 		&tr.stepEntry, &tr.busyLine, &tr.limitLine, &tr.limitMenu,
 		&tr.errorLine, &tr.retryLine, &tr.scrolledLine, &tr.stashedLine,
+		&tr.idleCompaction,
 	}
 }
 

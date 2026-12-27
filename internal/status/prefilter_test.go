@@ -26,6 +26,7 @@ func withoutPrefilters(engine *Engine) *Engine {
 			&copied.chromeLine, &copied.blockedLine, &copied.trailingNote,
 			&copied.arrowDialog, &copied.stepRow, &copied.stepEntry,
 			&copied.busyLine, &copied.limitLine, &copied.limitMenu, &copied.errorLine, &copied.retryLine, &copied.scrolledLine,
+			&copied.idleCompaction,
 		} {
 			*field = ungated(*field)
 		}
@@ -163,7 +164,7 @@ func shippedMatchers(tr toolRules) []*matcher {
 	for _, m := range append([]*matcher{tr.activityCutoff, tr.inputLine, tr.turnEnd,
 		tr.chromeLine, tr.blockedLine, tr.trailingNote, tr.arrowDialog,
 		tr.stepRow, tr.stepEntry, tr.busyLine, tr.limitLine, tr.limitMenu,
-		tr.errorLine, tr.retryLine, tr.scrolledLine, tr.stashedLine},
+		tr.errorLine, tr.retryLine, tr.scrolledLine, tr.stashedLine, tr.idleCompaction},
 		rulePatterns(tr)...) {
 		if m != nil {
 			out = append(out, m)

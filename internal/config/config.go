@@ -348,6 +348,12 @@ type Tool struct {
 	ChromeLine        string `toml:"chrome_line"`
 	BlockedLine       string `toml:"blocked_line"`
 	TrailingNote      string `toml:"trailing_note"`
+	// IdleCompactionLine is the notice a tool draws once it has compacted a
+	// conversation that sat idle after its turn ended. Claude Code redraws
+	// file references, surviving background tasks and restored skills
+	// between the turn-end summary and this notice; none of that is a newer
+	// turn, so the turn it closes reads as it did before the compaction.
+	IdleCompactionLine string `toml:"idle_compaction_line"`
 	// BusyLine marks work that outlives the turn which started it, such as
 	// background agents and shells. Matching it in the newest turn keeps a
 	// turn-end summary from resolving to finished while that work runs.
@@ -1681,6 +1687,7 @@ func mergeTool(name string, user, def Tool) Tool {
 	fill(&user.ChromeLine, def.ChromeLine)
 	fill(&user.BlockedLine, def.BlockedLine)
 	fill(&user.TrailingNote, def.TrailingNote)
+	fill(&user.IdleCompactionLine, def.IdleCompactionLine)
 	fill(&user.BusyLine, def.BusyLine)
 	fill(&user.LimitLine, def.LimitLine)
 	fill(&user.LimitMenu, def.LimitMenu)
@@ -2332,6 +2339,15 @@ chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed\\b.*$|^
 blocked_line = "Interrupted ·"
 # recap blocks ("※ recap: …") render below the turn-end summary
 trailing_note = "^※"
+# Claude Code compacts a conversation left idle after its turn ended (about
+# 55 minutes on, before the prompt cache expires) and redraws the summary,
+# the files it read, background tasks still running ("● Task \"…\" still
+# running in background") and restored skills under the turn-end summary,
+# closed by this notice. Those rows are not a newer turn: the turn reads as
+# it did before the compaction, background while a shell it left runs.
+# Anchored at column 0, where only Claude draws it; a reply quoting it is
+# indented under its bullet.
+idle_compaction_line = "^\\S Compacted while idle\\b"
 # Background work outlives the turn that started it, so the newest turn
 # stays busy while any of it is pending. While background agents or dynamic
 # workflows are pending, Claude replaces the turn-end summary with its own

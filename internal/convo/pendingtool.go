@@ -96,7 +96,7 @@ func pendingCalls(path string) (map[string]pendingToolCall, int64, error) {
 	complete := start == 0
 	for _, line := range lines {
 		var rec record
-		if json.Unmarshal(line, &rec) != nil || rec.IsMeta {
+		if json.Unmarshal(line, &rec) != nil || rec.unprompted() {
 			continue
 		}
 		if rec.Type == "user" {

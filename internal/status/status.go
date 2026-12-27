@@ -72,6 +72,7 @@ type toolRules struct {
 	chromeLine     *matcher
 	blockedLine    *matcher
 	trailingNote   *matcher
+	idleCompaction *matcher
 	arrowDialog    *matcher
 	stepRow        *matcher
 	stepEntry      *matcher
@@ -121,6 +122,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ChromeLine, &tr.chromeLine},
 			{tool.BlockedLine, &tr.blockedLine},
 			{tool.TrailingNote, &tr.trailingNote},
+			{tool.IdleCompactionLine, &tr.idleCompaction},
 			{tool.BusyLine, &tr.busyLine},
 			{tool.LimitLine, &tr.limitLine},
 			{tool.LimitMenu, &tr.limitMenu},
@@ -1035,8 +1037,33 @@ func (e *Engine) TurnEndedState(tool, region string) string {
 // turnIsNewest reports whether the lines below a turn_end marker hold no
 // real content: only blanks, chrome, and trailing note blocks. Any other
 // content means a newer turn is already producing output.
+//
+// An idle compaction's notice and everything above it are the compaction's
+// redraw of the turn that had already ended, not a newer one, so only what
+// sits below the notice counts. A newer turn after the compaction draws its
+// prompt below the notice, and a compaction mid-turn draws no such notice.
 func (tr toolRules) turnIsNewest(after []string) bool {
-	return tr.settledBelow(after, false)
+	return tr.settledBelow(tr.belowIdleCompaction(after), false)
+}
+
+// belowIdleCompaction is after past the newest idle compaction notice in it
+// and the rows a narrow pane wrapped that notice onto, or after unchanged
+// when it holds none.
+func (tr toolRules) belowIdleCompaction(after []string) []string {
+	if tr.idleCompaction == nil {
+		return after
+	}
+	for i := len(after) - 1; i >= 0; i-- {
+		if !tr.idleCompaction.MatchString(strings.TrimRight(after[i], " \t")) {
+			continue
+		}
+		rest := after[i+1:]
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "  ") && strings.TrimSpace(rest[0]) != "" {
+			rest = rest[1:]
+		}
+		return rest
+	}
+	return after
 }
 
 // limitIsNewest is turnIsNewest plus the first turn-end summary below the

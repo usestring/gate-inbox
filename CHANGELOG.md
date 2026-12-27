@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.0](https://github.com/usestring/gate-inbox/compare/v1.9.1...v1.10.0) (2026-12-27)
+
+
+### Features
+
+* let agents move a session to another group ([#1277](https://github.com/usestring/gate-inbox/issues/1277)) ([258c589](https://github.com/usestring/gate-inbox/commit/258c589e02e6a69f5e994ee80fb05ba7d8b1e160))
+
+
+### Bug Fixes
+
+* **status:** settle a stopped Claude turn from its hook and transcript ([#1281](https://github.com/usestring/gate-inbox/issues/1281)) ([306380d](https://github.com/usestring/gate-inbox/commit/306380d3652386f8e33bd25d3748edfbe32d344d))
+
 ## [1.9.1](https://github.com/usestring/gate-inbox/compare/v1.9.0...v1.9.1) (2026-12-25)
 
 

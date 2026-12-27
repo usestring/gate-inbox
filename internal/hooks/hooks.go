@@ -311,11 +311,12 @@ func AppendHeldPrompt(path string) error {
 
 // RanTurn reports whether events, a stretch of a session's hook log, hold
 // any work: a working line other than a prompt's whose next line is a turn
-// gate's HeldPromptEvent.
+// gate's HeldPromptEvent, or a compaction's, which says nothing (see
+// compaction.go).
 func RanTurn(events []Event) bool {
 	for i, ev := range events {
 		held := ev.Name == "UserPromptSubmit" && i+1 < len(events) && events[i+1].Name == HeldPromptEvent
-		if ev.State == status.Working && !held {
+		if ev.State == status.Working && !held && ev.Name != preCompactEvent {
 			return true
 		}
 	}

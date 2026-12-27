@@ -56,7 +56,7 @@ func turnOpenIn(raw []byte, partial bool) (open, decided bool) {
 			continue
 		}
 		var rec record
-		if json.Unmarshal(line, &rec) != nil || rec.IsSidechain || rec.IsMeta {
+		if json.Unmarshal(line, &rec) != nil || rec.IsSidechain || rec.unprompted() {
 			continue
 		}
 		switch rec.Type {

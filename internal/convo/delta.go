@@ -224,7 +224,7 @@ func parseDelta(raw []byte, partial bool) Delta {
 		}
 		switch rec.Type {
 		case "user":
-			if rec.IsMeta {
+			if rec.unprompted() {
 				continue
 			}
 			if prompt := typedPrompt(rec.Message.Content); prompt != "" {

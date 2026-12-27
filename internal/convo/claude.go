@@ -273,7 +273,13 @@ type record struct {
 	Timestamp   string `json:"timestamp"`
 	IsMeta      bool   `json:"isMeta"`
 	IsSidechain bool   `json:"isSidechain"`
-	Message     struct {
+	// IsCompactSummary marks the summary a compaction sends the model as a
+	// user message. Nobody typed it and nothing answers it. Claude Code also
+	// writes one when it compacts a conversation resting between turns, and
+	// read as a prompt there it made the turn's answer look like the reply
+	// to an earlier prompt, so read_session reported no last result.
+	IsCompactSummary bool `json:"isCompactSummary"`
+	Message          struct {
 		Role       string          `json:"role"`
 		StopReason string          `json:"stop_reason"`
 		Content    json.RawMessage `json:"content"`
@@ -405,6 +411,10 @@ func tagText(text, tag string) string {
 	inner, _, _ := strings.Cut(rest, "</"+tag+">")
 	return strings.TrimSpace(inner)
 }
+
+// unprompted reports a record that holds nothing anyone said to the model:
+// harness metadata, or a compaction's summary.
+func (rec record) unprompted() bool { return rec.IsMeta || rec.IsCompactSummary }
 
 // typedPrompt is the text a person typed in a user record: a bare string, or
 // the text parts of a content list. A list made of tool results has none,

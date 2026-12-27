@@ -640,6 +640,7 @@ testdata/claude-2.1.335-transient-connection-lost.txt	strip	claude	match=errored
 testdata/claude-2.1.335-transient-mid-response.txt	strip	claude	match=errored/true region=true/1d2bf0c9 scope=e8f89d25 endedOnError=true turn=finished/true	others=d09f804d
 testdata/claude-2.1.335-transient-server-error.txt	strip	claude	match=errored/true region=true/231feb6a scope=e8f89d25 endedOnError=true turn=finished/true	others=c4cb9d27
 testdata/claude-2.1.335-transient-timed-out.txt	strip	claude	match=errored/true region=true/12b07800 scope=e8f89d25 endedOnError=true turn=finished/true	others=7756065b
+testdata/claude-2.1.358-idle-compaction-shell.txt	strip	claude	match=working/true region=true/cd89df45 rest=finished/true settle=background/true settleOld=finished/true scope=8774a13c busy=1cf4117e/true turn=finished/true	others=1243b5e3
 testdata/claude-askuserquestion-multi.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e07a78ce typing=waiting delivery=waiting scope=73d3a681	others=725da6fb
 testdata/claude-askuserquestion-multiselect.txt	strip	claude	match=waiting/true rule=waiting/true region=true/dfc45b6d typing=waiting delivery=waiting scope=9c9c21c4	others=218c663b
 testdata/claude-askuserquestion-review.txt	strip	claude	match=waiting/true rule=waiting/true region=true/6530d98b typing=waiting delivery=waiting scope=9931530c	others=d70ac335
@@ -689,7 +690,7 @@ testdata/opencode-v2-working.txt	strip	opencode	match=working/true rule=working/
 ../ui/testdata/claude-stepper-second-step.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e8847976 typing=waiting delivery=waiting arrows=true scope=b7cbaddc	others=41858321
 ../ui/testdata/claude-stepper-submit-review.txt	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=e82208a0	others=7ca8fb21
 ../ui/testdata/claude-stepper-submit-review.txt	strip	claude	match=waiting/true rule=waiting/true region=true/6530d98b typing=waiting delivery=waiting scope=9931530c	others=d70ac335
-../ui/testdata/claude-tail-under-compaction.txt	strip	claude	match=working/true region=true/c31cd051 scope=5e8086d3 busy=be6c6b9d/true	others=bc095af7
+../ui/testdata/claude-tail-under-compaction.txt	strip	claude	match=working/true region=true/c31cd051 rest=finished/true settle=background/true settleOld=finished/true scope=5e8086d3 busy=be6c6b9d/true turn=finished/true	others=bc095af7
 ../ui/testdata/codex-live-frame.txt	raw	codex	match=idle/false typing=working delivery=working scope=f05f3363	others=79478732
 ../ui/testdata/codex-live-frame.txt	strip	codex	match=idle/false region=true/818b1023 scope=818b1023	others=8ee8eb5a
 ../ui/testdata/opencode-question-dialog.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f5ec08e1	others=90013716

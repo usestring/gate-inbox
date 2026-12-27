@@ -1,0 +1,31 @@
+ ▐▛███▜▌   Claude Code v2.1.358
+▝▜█████▛▘  Opus 5.6 with medium effort · API Usage Billing
+  ▘▘ ▝▝    ~/repos/app
+
+
+∷ Conversation compacted (ctrl+o to see the summary)
+
+
+● All three PRs are merged, and every run they started on main passed.
+
+  When the token works: my check looks every 20 minutes until tomorrow morning. If it finds access, I'll run a test job
+  and switch CI over, as you've already approved.
+
+✻ Cogitated for 22s · done 8:47 AM · 1 shell still running
+  ⎿  Referenced file
+     ../../scratch/tasks/b0000000a.output
+  ⎿  Referenced file notes/readiness.md
+  ⎿  Referenced file
+     ../../scratch/tasks/b0000000b.output
+
+● Task "Check every 20 minutes whether the token works" still running in background
+  ⎿  Skills restored (create-pr, review-and-fix, track-session, show-goal-tree, parallelise, consult, consult-iterate,
+     delegate)
+
+∷ Compacted while idle, before the prompt cache expired ·  turn off with "idleCompaction": false in settings.json
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  app | main | Opus 5.6 | 0%
+  ⏵⏵ auto mode on · 1 shell · ↓ to manage

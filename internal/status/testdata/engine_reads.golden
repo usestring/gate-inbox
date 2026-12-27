@@ -689,6 +689,7 @@ testdata/opencode-v2-working.txt	strip	opencode	match=working/true rule=working/
 ../ui/testdata/claude-stepper-second-step.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e8847976 typing=waiting delivery=waiting arrows=true scope=b7cbaddc	others=41858321
 ../ui/testdata/claude-stepper-submit-review.txt	raw	claude	match=idle/false typing=working delivery=working stepFirst=false/true stepLast=true/true scope=e82208a0	others=7ca8fb21
 ../ui/testdata/claude-stepper-submit-review.txt	strip	claude	match=waiting/true rule=waiting/true region=true/6530d98b typing=waiting delivery=waiting scope=9931530c	others=d70ac335
+../ui/testdata/claude-tail-under-compaction.txt	strip	claude	match=working/true region=true/c31cd051 scope=5e8086d3 busy=be6c6b9d/true	others=bc095af7
 ../ui/testdata/codex-live-frame.txt	raw	codex	match=idle/false typing=working delivery=working scope=f05f3363	others=79478732
 ../ui/testdata/codex-live-frame.txt	strip	codex	match=idle/false region=true/818b1023 scope=818b1023	others=8ee8eb5a
 ../ui/testdata/opencode-question-dialog.txt	strip	opencode	match=waiting/true rule=waiting/true typing=working delivery=working scope=f5ec08e1	others=90013716

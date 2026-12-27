@@ -50,6 +50,8 @@ type backgroundFile struct {
 	monitors map[string]bool
 	started  map[string]bool
 	ended    map[string]bool
+	// agents is which of started are agents launched async.
+	agents map[string]bool
 	// cronDeletes is the tool_use ids of CronDelete calls, whose result
 	// names the timer by a bare id; timers is every session-only timer
 	// armed and not yet cancelled, by id.
@@ -86,6 +88,24 @@ func (b *Background) Pending(path string) (ids []string, ok bool) {
 	}
 	slices.Sort(ids)
 	return ids, true
+}
+
+// AgentPending reports whether an agent the transcript at path launched has
+// not been heard to end. An agent spends tokens while it runs; a shell, a
+// monitor or an MCP call only waits.
+func (b *Background) AgentPending(path string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	state, ok := b.follow(path)
+	if !ok {
+		return false
+	}
+	for id := range state.agents {
+		if !state.ended[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // Armed is the session-only timers the transcript at path armed and that are
@@ -128,7 +148,7 @@ func (b *Background) follow(path string) (*backgroundFile, bool) {
 	state := b.files[path]
 	// A transcript only grows; a shorter one is a different file.
 	if state == nil || info.Size() < state.offset {
-		state = &backgroundFile{own: strings.TrimSuffix(filepath.Base(path), ".jsonl"), monitors: map[string]bool{}, started: map[string]bool{}, ended: map[string]bool{},
+		state = &backgroundFile{own: strings.TrimSuffix(filepath.Base(path), ".jsonl"), monitors: map[string]bool{}, started: map[string]bool{}, ended: map[string]bool{}, agents: map[string]bool{},
 			cronDeletes: map[string]bool{}, timers: map[string]armedTimer{}}
 		b.files[path] = state
 	}
@@ -296,6 +316,7 @@ func (s *backgroundFile) entry(line []byte) {
 			s.started[result.BackgroundTaskID] = true
 		case result.IsAsync && result.AgentID != "":
 			s.started[result.AgentID] = true
+			s.agents[result.AgentID] = true
 		case result.TaskID != "" && resultOf(blocks, s.monitors):
 			s.started[result.TaskID] = true
 		case result.StoppedTaskID != "" && strings.HasPrefix(result.Message, "Successfully stopped task"):

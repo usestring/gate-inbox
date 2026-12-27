@@ -63,7 +63,13 @@ func TestBackgroundFollowsTasksUntilTheyEnd(t *testing.T) {
 	if got := pendingNow(t, b, path); !slices.Equal(got, want) {
 		t.Fatalf("pending = %v, want %v", got, want)
 	}
+	if !b.AgentPending(path) {
+		t.Fatal("the launched agent does not read as pending")
+	}
 	appendLines(t, path, bash1Notified, agentNotified, mcpNotified, monitorStop, bash2Quoted)
+	if b.AgentPending(path) {
+		t.Fatal("a shell alone reads as an agent still pending")
+	}
 	if got := pendingNow(t, b, path); !slices.Equal(got, []string{"bjudge2"}) {
 		t.Fatalf("pending = %v, want only the shell whose notification was merely quoted", got)
 	}

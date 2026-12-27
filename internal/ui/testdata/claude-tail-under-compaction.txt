@@ -1,0 +1,16 @@
+● Both PRs are waiting on review. I'll check again when they merge.
+
+✻ Crunched for 1m 11s · done 1:09 PM · 1 shell still running
+  ⎿  Referenced file docs/plan.md
+  ⎿  Referenced file docs/notes.md
+
+● Task "Wait until both PRs are merged, checking every five minutes" still running in background
+  ⎿  Skills restored (review, ship)
+
+∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in settings.json
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  repo | main | 0%
+  ⏵⏵ auto mode on · 1 shell · ↓ to manage

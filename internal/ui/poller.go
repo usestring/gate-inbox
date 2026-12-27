@@ -88,7 +88,7 @@ type poller struct {
 	tools      map[string]config.Tool
 	naming     config.Naming
 	// background follows each Claude transcript for the background work a
-	// Stop hook fires over; see backgroundPending.
+	// Stop hook fires over; see settleStoppedTurn.
 	background *agentsession.Background
 	// interruptKeys is each tool's configured interrupt_keys, what stops a
 	// running turn for a message sent with interrupt.
@@ -3726,10 +3726,7 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 					return status.Errored, nil
 				}
 				derived := p.applyHookStatus(sess, text, hookStatus, displaced)
-				if hookStatus == status.Finished && (derived == status.Finished || derived == status.Idle) && p.backgroundPending(sess) {
-					return status.Working, nil
-				}
-				return derived, nil
+				return p.settleStoppedTurn(sess, text, hookStatus, derived, regionHash, hasRegion && !displaced, time.Now()), nil
 			}
 		}
 	}
@@ -3856,16 +3853,6 @@ func (p *poller) missedTurn(sess store.Session, hookStatus string) bool {
 	return hooks.RanTurn(events)
 }
 
-// backgroundPending reports whether a Claude session's transcript names
-// background work that has not ended: a shell or monitor started in the
-// background, an agent launched async, an MCP call moved to the background.
-// Stop fires over all of them, and Claude wakes itself when one ends, so the
-// session is working, not finished. The pane says so too, but only in a line
-// the pane's width can wrap; the transcript names each task by id.
-func (p *poller) backgroundPending(sess store.Session) bool {
-	return claudeBackgroundPending(p.background, sess) != nil
-}
-
 // claudeBackgroundPending is the background tasks a Claude session's
 // transcript started and has not heard end, or nil when there are none or
 // the transcript cannot be read.
@@ -3879,6 +3866,15 @@ func claudeBackgroundPending(tracker *agentsession.Background, sess store.Sessio
 	}
 	ids, _ := tracker.Pending(path)
 	return ids
+}
+
+// claudeAgentsPending reports whether any of those tasks is an agent.
+func claudeAgentsPending(tracker *agentsession.Background, sess store.Session) bool {
+	if tracker == nil || sess.AgentSessionID == "" {
+		return false
+	}
+	path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, sess.AgentSessionID)
+	return err == nil && tracker.AgentPending(path)
 }
 
 // claudeArmedTimers is the session-only timers a Claude session's transcript

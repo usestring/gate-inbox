@@ -151,8 +151,8 @@ func TestAChildHeldForItsBackgroundWorkIsLoggedOnceNotEveryPass(t *testing.T) {
 }
 
 // The status the spawner is told follows the transcript too: Stop fired, but
-// a task still pending keeps the row working, however the pane is drawn.
-func TestHookFinishedReadsWorkingWhileTheTranscriptNamesAPendingTask(t *testing.T) {
+// a task still pending keeps the row off finished, however the pane is drawn.
+func TestHookFinishedReadsBackgroundWhileTheTranscriptNamesAPendingTask(t *testing.T) {
 	m := buildModel(t)
 	sess := store.Session{ID: "hooked-bg", Tool: "claude-hooked", Cwd: t.TempDir(), AgentSessionID: "conv-bg"}
 	transcript := claudeTranscript(t, sess)
@@ -160,12 +160,12 @@ func TestHookFinishedReadsWorkingWhileTheTranscriptNamesAPendingTask(t *testing.
 	writeHookStatus(t, m, sess.ID, status.Finished)
 
 	pane := "⏺ The judges are still running.\n✻ Worked for 3s\n❯ \n"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
-		t.Fatalf("a pending background task should keep hook finished working, got %q", got)
+	if got := deriveStatus(t, m, sess, pane, true); got != status.Background {
+		t.Fatalf("a pending background task should read background, got %q", got)
 	}
 	sess.Acked = true
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
-		t.Fatalf("an acked session with a pending background task should still read working, got %q", got)
+	if got := deriveStatus(t, m, sess, pane, true); got != status.Background {
+		t.Fatalf("an acked session with a pending background task should still read background, got %q", got)
 	}
 
 	appendTranscript(t, transcript, judgeNotified)

@@ -650,6 +650,19 @@ func (e *Engine) BackgroundRest(tool, pane string) (string, bool) {
 	return state, true
 }
 
+// BusyTail reports whether the pane draws a line for work that outlives its
+// turn (busy), and whether that line is a "still running" tail rather than a
+// wait for background agents or workflows. Unlike BackgroundRest it finds a
+// tail with output drawn under it.
+func (e *Engine) BusyTail(tool, pane string) (tail, busy bool) {
+	tr, ok := e.tools[tool]
+	if !ok {
+		return false, false
+	}
+	line, busy := tr.busyText(pane)
+	return busy && stillRunningTail.MatchString(line), busy
+}
+
 // BackgroundTailTrust is how long a "still running" tail is believed with
 // nothing written to the conversation: work that is still going writes, and
 // the tails measured on 2026-10-12 that held a row working past it were all

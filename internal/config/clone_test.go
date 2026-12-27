@@ -44,7 +44,7 @@ func cloneFixtureConfig() Config {
 		Cost:       Cost{Enabled: &tru, SeatWeekUSD: map[string]float64{"opus": 1}},
 		Delivery: Delivery{
 			AutomaticAgentMessages: &tru, ChildDialogs: &tru, ChildRests: &tru,
-			Coalesce: &tru, DeliveryFailures: &tru, TaskCompletions: &tru,
+			Coalesce: &tru, DeliveryFailures: &tru, TaskCompletions: &tru, IdleCompactions: &tru,
 		},
 		Hogs: Hogs{
 			Enabled: &tru,
@@ -165,7 +165,8 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Delivery.AutomaticAgentMessages": true, "Config.Delivery.ChildDialogs": true,
 		"Config.Delivery.ChildRests": true, "Config.Delivery.Coalesce": true,
 		"Config.Delivery.DeliveryFailures": true, "Config.Delivery.TaskCompletions": true,
-		"Config.Extensions": true, "Config.Extensions[]": true, "Config.Extensions[][]": true,
+		"Config.Delivery.IdleCompactions": true,
+		"Config.Extensions":               true, "Config.Extensions[]": true, "Config.Extensions[][]": true,
 		"Config.Hogs.CPU.Notice": true, "Config.Hogs.CPU.Stop": true, "Config.Hogs.CPU.Warn": true,
 		"Config.Hogs.Enabled": true, "Config.Hogs.Memory.Notice": true,
 		"Config.Hogs.Memory.Stop": true, "Config.Hogs.Memory.Warn": true,

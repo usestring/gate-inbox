@@ -61,6 +61,10 @@ On restart the board discards queued notices of disabled types that it has yet t
 delivery. Explicit sends, dialog answers, and tools such as `read_session` and
 `wait_for_session` stay available.
 
+`idle_compactions` (default `true`, in the same table) types one continuation into a Claude
+session that Claude Code compacted while it rested on background tasks or live child sessions; see
+[Usage](usage.md). It is not an agent message, so `automatic_agent_messages = false` leaves it on.
+
 <a id="claude-code-setup"></a>`[claude_code]` covers your own Claude Code config. `setup` (default on) has the board keep its hooks in `~/.claude/settings.json` and its MCP relay, a server named `gate-inbox`, in `~/.claude.json` (the files under `CLAUDE_CONFIG_DIR` when that is set), which is how a `claude` you started outside the board reports status and gets the board's tools once it is adopted (see [Status](usage.md#status)). There is no command to run: the board registers them when it starts and checks them every few minutes while it runs. `setup = false` makes the board remove them instead; the "claude code setup" setting does the same on one machine without editing this file. Named accounts need nothing more: they swap the token a session runs on, not the Claude Code config directory, so one registration covers them all.
 
 ```toml

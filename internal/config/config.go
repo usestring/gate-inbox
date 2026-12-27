@@ -1004,6 +1004,13 @@ type Delivery struct {
 	ChildRests             *bool `toml:"child_rests"`
 	TaskCompletions        *bool `toml:"task_completions"`
 	DeliveryFailures       *bool `toml:"delivery_failures"`
+
+	// IdleCompactions sends one continuation to a Claude session that
+	// Claude Code compacted while it rested on background tasks or live
+	// children. On unless the file sets it false; read it through
+	// ContinuesIdleCompactions. It is not an agent message, so
+	// automatic_agent_messages does not turn it off.
+	IdleCompactions *bool `toml:"idle_compactions"`
 }
 
 // Coalesces reports whether queued messages share a turn: unset means yes.
@@ -1018,6 +1025,12 @@ func (d Delivery) RelaysChildDialogs() bool      { return d.sendsAutomatic(d.Chi
 func (d Delivery) RelaysChildRests() bool        { return d.sendsAutomatic(d.ChildRests) }
 func (d Delivery) ReportsTaskCompletions() bool  { return d.sendsAutomatic(d.TaskCompletions) }
 func (d Delivery) ReportsDeliveryFailures() bool { return d.sendsAutomatic(d.DeliveryFailures) }
+
+// ContinuesIdleCompactions reports whether an idle compaction that left work
+// pending is followed by a continuation: unset means yes.
+func (d Delivery) ContinuesIdleCompactions() bool {
+	return d.IdleCompactions == nil || *d.IdleCompactions
+}
 
 // FinishCheck configures collection when the experimental Finish check is enabled.
 type FinishCheck struct {
@@ -2058,6 +2071,10 @@ const defaultConfig = `poll_interval = "2s"
 # child_rests = true
 # task_completions = true
 # delivery_failures = true
+# After Claude Code compacts a resting session that still had background
+# tasks or live child sessions, type it one prompt to check on them and
+# carry on. Set it false to leave such sessions alone.
+# idle_compactions = true
 
 # Save Finish check candidates locally for review. closeout also checks
 # Codex rows and sorts each finished session: one that looks complete is

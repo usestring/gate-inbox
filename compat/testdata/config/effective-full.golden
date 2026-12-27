@@ -25,6 +25,7 @@ default  delivery.child_dialogs = <unset>
 default  delivery.child_rests = <unset>
 default  delivery.coalesce = <unset>
 default  delivery.delivery_failures = <unset>
+default  delivery.idle_compactions = <unset>
 default  delivery.task_completions = <unset>
 file     editor = "vi"
 file     extensions.artifacts.base_url = "https://artifacts.example.test"

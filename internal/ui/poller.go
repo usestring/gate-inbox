@@ -1306,9 +1306,16 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 						limitContinuations++
 						sent = true
 					}
+					if continued, err := p.maybeContinueIdleCompaction(sessions[i], sessions, heads, capture, clean, derived, agentAlive, !sent && limitContinuations < limitRecoveriesPerPass, now); err != nil {
+						return errMsg{err}
+					} else if continued {
+						limitContinuations++
+						sent = true
+					}
 
-					// Launch inputs and limit recovery go first; a
-					// message from another agent waits its turn behind them.
+					// Launch inputs, limit recovery and idle-compaction
+					// continuation go first; a message from another agent
+					// waits its turn behind them.
 					// An input sent this tick leaves pane and derived
 					// describing the moment before it was typed, so the message
 					// waits for the next capture rather than landing on a pane

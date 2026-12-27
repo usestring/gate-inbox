@@ -3718,6 +3718,9 @@ func (p *poller) deriveCleanPaneStatus(sess store.Session, text string, agentAli
 				if p.missedTurn(sess, hookStatus) {
 					return status.Working, nil
 				}
+				if rest, held := p.heldThroughCompaction(sess, ev, text, displaced); held {
+					return rest, nil
+				}
 				// A turn summary can remain visible below a failed reply.
 				// The hook knows how that turn ended.
 				if hookStatus == status.Errored &&

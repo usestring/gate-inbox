@@ -90,6 +90,8 @@ const (
 	modeQuickActions
 	modeRemoteSessions
 	modePanePicker
+	// modeRefPicker lists the work references in a session's recent text. See refpicker.go.
+	modeRefPicker
 	modeRestartWith
 	// modeHeadPane routes the keyboard into the page behind an extension's
 	// header row, drawn where a session's pane is. See headpane.go.
@@ -897,6 +899,7 @@ type Model struct {
 	// it while the search field is open. See titlesearch.go.
 	searchTitleOnly bool
 	panePicker      panePicker
+	refPicker       refPicker
 	// triage mirrors the persisted status-ordered queue: the rail drops its
 	// group structure and sorts by what needs a person, and the hand-over key
 	// walks on to the next such session instead of returning to the list.

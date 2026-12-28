@@ -151,6 +151,8 @@ func (m *Model) paint() (string, bool) {
 		frame = m.viewRemoteSessions()
 	case modePanePicker:
 		frame = m.viewPanePicker()
+	case modeRefPicker:
+		frame = m.viewRefPicker()
 	case modeRestartWith:
 		frame = m.viewRestartWith()
 	case modeApprovals:

@@ -81,6 +81,7 @@
 # leave_out           = ["ctrl+o"]  # leave an outside pane off the board, still running
 # move                = ["ctrl+e"]  # move it to a group
 # open_last_url       = ["ctrl+alt+o"]  # open the most recent link the session showed
+# pick_reference      = ["alt+#"]  # list the PRs and tickets the session mentioned, to open one
 # copy_jev            = ["alt+'"]  # copy what JEV reads as left for you to copy
 # run_jev             = ["alt+\""]  # run the next command JEV reads as left for you to run
 # show_all_work       = []  # show every pull request and ticket, not the first few
@@ -144,6 +145,7 @@
 # approvals_view      = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
 # copy_session_id     = ["alt+/"]  # copy the agent's session id
 # open_last_url       = ["ctrl+alt+o"]  # open the most recent link the session showed
+# pick_reference      = ["alt+#"]  # list the PRs and tickets the session mentioned, to open one
 # copy_jev            = ["alt+'"]  # copy what JEV reads as left for you to copy
 # run_jev             = ["alt+\""]  # run the next command JEV reads as left for you to run
 # last_pane           = ["ctrl+l", "alt+;"]  # back to the previous pane; again walks further back

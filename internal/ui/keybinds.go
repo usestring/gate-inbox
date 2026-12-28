@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -140,6 +141,11 @@ func (m *Model) action(ctx keymap.Context, msg tea.KeyMsg) (keymap.Action, bool)
 	action, ok := m.km().Action(ctx, keyName(msg))
 	if !ok {
 		action, ok = m.km().Action(ctx, msg.String())
+	}
+	// A terminal reporting every key apart sends option+# as option+shift+3, shifted to #; a
+	// symbol chord binds under the symbol, as snippet chords read it (see chordNames).
+	if key := msg.Key(); !ok && key.Mod&tea.ModShift != 0 && key.ShiftedCode != 0 && !unicode.IsLetter(key.ShiftedCode) {
+		action, ok = m.km().Action(ctx, tea.Key{Code: key.ShiftedCode, Mod: key.Mod &^ tea.ModShift}.String())
 	}
 	if ok && m.experimentHidden(action) {
 		return "", false

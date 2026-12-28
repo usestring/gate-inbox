@@ -96,9 +96,29 @@ const (
 // account token or status file), nor tmux's, and two extensions setting
 // one variable are refused rather than one silently winning. An error, or
 // a panic, refuses the launch.
+//
+// One name is read by the host rather than passed on: ClaudeStatusLineEnv.
 type LaunchContributor interface {
 	LaunchEnv(ctx context.Context, launch Launch) (map[string]string, error)
 }
+
+// ClaudeStatusLineEnv is the name a LaunchContributor sets to give a Claude
+// Code session a status line: the value is the shell command Claude Code runs
+// to draw it. The host does not export it. It writes the command into the
+// session's own settings file as that session's statusLine, at every launch,
+// and takes it out of that file at a launch that sets none, so a revive, a
+// restart or a migration after the extension stops giving one drops it.
+//
+// The session's own file is passed with --settings, which outranks the
+// user's and the project's settings, so a status line given here replaces
+// one the user set for themselves. An extension that means to yield to the
+// user's own leaves this unset when they have one. Nothing is written to
+// any settings file but the session's own.
+//
+// Only a Claude Code launch reads it; every other tool's launch drops it. A
+// status line the host cannot write is logged and the session launches
+// without one.
+const ClaudeStatusLineEnv = "GATE_INBOX_CLAUDE_STATUS_LINE"
 
 // Launch is one launch of an agent session's pane.
 type Launch struct {

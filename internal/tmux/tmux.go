@@ -1512,14 +1512,14 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch {
 	case nested:
-		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
+		cmd = d.terminalCommand(append([]string{"-L", target.Socket}, args...)...)
 	case onServer:
 		mode = "switch"
 		switchArgs, channel := switchCommand(home, client, args)
-		cmd = d.command(append([]string{"-L", target.Socket}, switchArgs...)...)
+		cmd = d.terminalCommand(append([]string{"-L", target.Socket}, switchArgs...)...)
 		cmd = boundedSwitch(cmd, target.Socket, channel, home)
 	default:
-		cmd = d.command(append([]string{"-L", target.Socket}, args...)...)
+		cmd = d.terminalCommand(append([]string{"-L", target.Socket}, args...)...)
 		cmd.Env = envWithoutTmux(cmd.Env)
 	}
 	// The manager handing the terminal to tmux: without a record here, a
@@ -1832,6 +1832,9 @@ func (d *Driver) ownWindow(id string) (string, error) {
 		if oldest == "" || WindowNumber(window) < WindowNumber(oldest) {
 			oldest = window
 		}
+	}
+	if oldest == "" && strings.TrimSpace(out) != "" {
+		return "", fmt.Errorf("tmux list-panes for %s: no window in %q", sessionName(id), firstLine([]byte(out)))
 	}
 	switch {
 	case recorded != "":

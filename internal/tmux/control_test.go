@@ -560,6 +560,7 @@ func gateStubTmux(t *testing.T) (*Driver, string, func(step string)) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	script := strings.NewReplacer("CALLS", ShellQuote(calls), "DIR", ShellQuote(dir)).Replace(`#!/bin/sh
+[ "$1" = -u ] && shift
 released() { i=0; until [ -e DIR/$1 ] || [ $i -ge 500 ]; do sleep 0.01; i=$((i+1)); done; }
 case "$*" in
 *attach-session*ungreeted*)

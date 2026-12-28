@@ -37,7 +37,8 @@ func fakeTmuxDriver(t *testing.T, body string) *tmux.Driver {
 // hangingOn sleeps out every command aimed at one socket, and answers each
 // other one the way a machine with no tmux server running answers.
 func hangingOn(socket string) string {
-	return `case " $* " in
+	return `[ "$1" = -u ] && shift
+case " $* " in
   *" -L ` + socket + ` "*) sleep 30; exit 0 ;;
 esac
 echo "no server running on $2" >&2

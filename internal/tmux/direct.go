@@ -149,10 +149,8 @@ func runDirect(ctx context.Context, socketPath string, argv, environ []string, c
 // server closes the fd it was sent and the client ends up in the same state.
 func directRequest(argv, environ []string) ([]byte, error) {
 	var buf []byte
-	var flags uint64 = clientDefaultSocket
-	if directUTF8(environ) {
-		flags |= clientUTF8
-	}
+	// UTF-8 always, as the fork's utf8Client flag asks.
+	var flags uint64 = clientDefaultSocket | clientUTF8
 	buf = appendMessage(buf, msgIdentifyFlags, int32Bytes(int32(uint32(flags))))
 	long := make([]byte, 8)
 	binary.NativeEndian.PutUint64(long, flags)
@@ -353,33 +351,6 @@ func envValue(environ []string, key string) string {
 		}
 	}
 	return ""
-}
-
-// directUTF8 is tmux.c's rule for a client that may be sent UTF-8: TMUX is
-// set, or the first non-empty of LC_ALL, LC_CTYPE, LANG names UTF-8. It
-// decides how display-message and list output is sanitised, so it has to
-// match the fork's or the two would print different bytes.
-func directUTF8(environ []string) bool {
-	has := func(key string) bool {
-		for _, kv := range environ {
-			if k, _, ok := strings.Cut(kv, "="); ok && k == key {
-				return true
-			}
-		}
-		return false
-	}
-	if has("TMUX") {
-		return true
-	}
-	s := envValue(environ, "LC_ALL")
-	if s == "" {
-		s = envValue(environ, "LC_CTYPE")
-	}
-	if s == "" {
-		s = envValue(environ, "LANG")
-	}
-	s = strings.ToUpper(s)
-	return strings.Contains(s, "UTF-8") || strings.Contains(s, "UTF8")
 }
 
 // directCWD is tmux's find_cwd without the $PWD preference; only commands

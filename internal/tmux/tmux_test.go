@@ -526,7 +526,7 @@ func TestPasteBufferNamesDifferAcrossProcesses(t *testing.T) {
 	dir := t.TempDir()
 	callLog := dir + "/calls"
 	stub := dir + "/tmux"
-	script := "#!/bin/sh\ncase \"$3\" in load-buffer) echo \"$5\" >> " + callLog + ";; esac\n"
+	script := "#!/bin/sh\n[ \"$1\" = -u ] && shift\ncase \"$3\" in load-buffer) echo \"$5\" >> " + callLog + ";; esac\n"
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatalf("stub: %v", err)
 	}

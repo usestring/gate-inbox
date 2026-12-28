@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -378,8 +379,25 @@ func ownHostsReached(command string, own []string) []string {
 	return hosts
 }
 
-// tmuxKey is a key name send_terminal's keys pass to tmux rather than text.
-var tmuxKey = regexp.MustCompile(`^(?:[CMS]-.+|Enter|Escape|Tab|BTab|BSpace|Space|Up|Down|Left|Right|Home|End|PageUp|PageDown|PPage|NPage|DC|IC|F[0-9]+)$`)
+// namedKey is a tmux key name that sends a key rather than text.
+var namedKey = regexp.MustCompile(`^(?:Enter|Escape|Tab|BTab|BSpace|Space|Up|Down|Left|Right|Home|End|PageUp|PageDown|PPage|NPage|DC|IC|F(?:[1-9]|1[0-2]))$`)
+
+// isTmuxKey reports whether a send_terminal key is one tmux sends as a key
+// rather than typing as text: a named key, with any modifiers, or a single
+// character held with Ctrl or Meta. tmux types a name it does not know as
+// literal text, and Shift on a character types the character itself, so
+// anything else counts as typed text.
+func isTmuxKey(key string) bool {
+	ctrlOrMeta := false
+	for len(key) > 2 && key[1] == '-' && strings.ContainsRune("CMS", rune(key[0])) {
+		ctrlOrMeta = ctrlOrMeta || key[0] != 'S'
+		key = key[2:]
+	}
+	if namedKey.MatchString(key) {
+		return true
+	}
+	return ctrlOrMeta && utf8.RuneCountInString(key) == 1
+}
 
 // typedText is what a send_terminal call types at the terminal's prompt.
 func typedText(input map[string]any) string {
@@ -389,7 +407,7 @@ func typedText(input map[string]any) string {
 	keys, _ := input["keys"].([]any)
 	var text []string
 	for _, k := range keys {
-		if s, _ := k.(string); s != "" && !tmuxKey.MatchString(s) {
+		if s, _ := k.(string); s != "" && !isTmuxKey(s) {
 			text = append(text, s)
 		}
 	}

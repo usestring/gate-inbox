@@ -98,3 +98,10 @@ func (t *Tracker) storeLinksLocked(sessionID string, ctx worklink.Context) {
 func sameLinks(a, b worklink.Context) bool {
 	return a.Repo == b.Repo && maps.Equal(a.Names, b.Names) && maps.Equal(a.Tickets, b.Tickets)
 }
+
+// publishKnown replaces the catalog snapshot every link context carries.
+func (t *Tracker) publishKnown(known map[string][]string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.known = known
+}

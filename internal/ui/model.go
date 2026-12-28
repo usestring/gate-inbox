@@ -389,6 +389,9 @@ type Model struct {
 	// paneRows is the captured rows the last two pane paints drew. See
 	// panerows.go.
 	paneRows paneRowMemo
+	// paneLinks is the last pane window with its work references linked.
+	// See panelinks.go.
+	paneLinks paneLinkMemo
 	// railMemo is the rail's entry rows as the last paint built them;
 	// updates counts messages and railKept marks one whose handler left the
 	// rail alone; railClock is the build in progress and railTimer the

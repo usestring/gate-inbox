@@ -1,0 +1,100 @@
+package worktracker
+
+import (
+	"maps"
+	"path"
+	"strings"
+
+	"github.com/usestring/gate-inbox/internal/worklink"
+	"github.com/usestring/gate-inbox/internal/workspec"
+)
+
+// LinkContext is what the board knows about where a session's references live, for drawing
+// them as links: its own repository, the short names its checkout can see, the repositories of
+// pull requests it has mentioned, and the address of every ticket team the board has resolved a
+// ticket of. Nil until the session has been discovered once.
+//
+// Discover builds it off the render path, so reading it costs a map lookup. The pointer stays
+// the same while what it holds does, which lets a caller memoise on it.
+func (t *Tracker) LinkContext(sessionID string) *worklink.Context {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.links[sessionID]
+}
+
+// linkContext gathers the repository names a session's text can mean.
+//
+// names is Git.Names: the checkout's own repository, its superproject and each submodule path.
+// To it are added the bare repository name of each of those and of every pull request the
+// session named in full, so "widgets#3" means the one repository called widgets the session has
+// anything to do with. A name two of them claim for different owners is dropped, because a
+// short form that could mean either must stay plain.
+func linkContext(repo string, names map[string]string, refs []workspec.Ref) worklink.Context {
+	merged := map[string]string{}
+	ambiguous := map[string]bool{}
+	add := func(name, full string) {
+		name = strings.ToLower(name)
+		if name == "" || full == "" || ambiguous[name] {
+			return
+		}
+		if prior, ok := merged[name]; ok && !strings.EqualFold(prior, full) {
+			delete(merged, name)
+			ambiguous[name] = true
+			return
+		}
+		merged[name] = full
+	}
+	for name, full := range names {
+		add(name, full)
+		add(path.Base(full), full)
+	}
+	for _, ref := range refs {
+		if ref.Kind != workspec.KindPR || ref.Inferred || ref.Repo == "" {
+			continue
+		}
+		add(path.Base(ref.Repo), ref.Repo)
+	}
+	if repo != "" {
+		add(path.Base(repo), repo)
+	}
+	ctx := worklink.Context{Repo: repo}
+	if len(merged) > 0 {
+		ctx.Names = merged
+	}
+	return ctx
+}
+
+// storeLinksLocked records a session's link context with the ticket teams the tracker has
+// resolved, keeping the stored pointer when nothing changed. Called with t.mu held.
+func (t *Tracker) storeLinksLocked(sessionID string, ctx worklink.Context) {
+	for _, ticket := range t.tickets {
+		team, base, ok := worklink.TicketBase(ticket.Identifier, ticket.URL)
+		if !ok {
+			continue
+		}
+		if ctx.Tickets == nil {
+			ctx.Tickets = map[string]string{}
+		}
+		if prior, seen := ctx.Tickets[team]; seen && prior != base {
+			// Two addresses for one team: neither is the team's for certain.
+			ctx.Tickets[team] = ""
+			continue
+		}
+		ctx.Tickets[team] = base
+	}
+	maps.DeleteFunc(ctx.Tickets, func(_, base string) bool { return base == "" })
+	if len(ctx.Tickets) == 0 {
+		ctx.Tickets = nil
+	}
+	if prior := t.links[sessionID]; prior != nil && sameLinks(*prior, ctx) {
+		return
+	}
+	if t.links == nil {
+		t.links = map[string]*worklink.Context{}
+	}
+	t.links[sessionID] = &ctx
+}
+
+func sameLinks(a, b worklink.Context) bool {
+	return a.Repo == b.Repo && maps.Equal(a.Names, b.Names) && maps.Equal(a.Tickets, b.Tickets)
+}

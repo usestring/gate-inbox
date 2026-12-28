@@ -514,6 +514,12 @@ func previewLine(line string, width int) string {
 	// paint the rest of the column.
 	if strings.ContainsRune(line, 0x1b) {
 		line += "\x1b[0m"
+		// A link cut off by the truncation above would carry on into
+		// every cell after the column; closing one costs nothing when none
+		// is open.
+		if strings.Contains(line, "\x1b]8;") {
+			line += "\x1b]8;;\x1b\\"
+		}
 	}
 	if w < width {
 		line += spaces(width - w)

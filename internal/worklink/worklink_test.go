@@ -5,12 +5,16 @@ import (
 	"testing"
 )
 
-// linked is each span Find returns as the text it covers and its address, which reads better in
-// a failure than byte offsets.
-func linked(text string, ctx Context) [][2]string {
+// linked is each reference Resolve links as the text it covers and its address, which reads
+// better in a failure than byte offsets.
+func linked(text string, ctx Context) [][2]string { return linkedAcross(text, ctx, nil) }
+
+func linkedAcross(text string, ctx Context, seams []Seam) [][2]string {
 	var out [][2]string
-	for _, s := range Find(text, ctx) {
-		out = append(out, [2]string{text[s.Start:s.End], s.URL})
+	for _, r := range Resolve(text, ctx, seams) {
+		if r.Outcome == Linked {
+			out = append(out, [2]string{text[r.Start:r.End], r.URL})
+		}
 	}
 	return out
 }
@@ -153,19 +157,27 @@ func TestTicketBase(t *testing.T) {
 	}
 }
 
-func TestFindAcrossDropsReferencesAtASeamAndLearnsNothingFromThem(t *testing.T) {
+func TestResolveDropsReferencesAtASeamAndLearnsNothingFromThem(t *testing.T) {
 	text := "example-organization-x\ny/widgets#43, then widgets#7 and widgets#51\n98"
 	upper := len("example-organization-x")
 	seams := []Seam{
 		{End: upper, Start: upper + 1},
 		{End: len(text) - 3, Start: len(text) - 2},
 	}
-	if got := FindAcross(text, Context{}, seams); len(got) != 0 {
+	if got := linkedAcross(text, Context{}, seams); len(got) != 0 {
 		t.Fatalf("got %+v, want nothing: the cut halves place nothing and teach nothing", got)
 	}
+	// "y/widgets#43" is the tail of an owner nobody can read. Unwrapped it may name another
+	// owner than the checkout's, so the checkout no longer settles widgets#7 either.
 	ctx := Context{Names: map[string]string{"widgets": "example-org/widgets"}}
-	got := FindAcross(text, ctx, seams)
-	if len(got) != 1 || text[got[0].Start:got[0].End] != "widgets#7" {
-		t.Fatalf("got %+v, want only widgets#7", got)
+	if got := linkedAcross(text, ctx, seams); len(got) != 0 {
+		t.Fatalf("got %q, want nothing: a cut owner makes the name unreadable", got)
+	}
+	// A short form cut only at its end has no owner to lose, so it teaches nothing either way.
+	text = "widgets#7 and widgets#51\n98"
+	seams = []Seam{{End: len(text) - 3, Start: len(text) - 2}}
+	got := linkedAcross(text, ctx, seams)
+	if len(got) != 1 || got[0][0] != "widgets#7" {
+		t.Fatalf("got %q, want only widgets#7", got)
 	}
 }

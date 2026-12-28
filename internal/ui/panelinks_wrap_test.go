@@ -3,6 +3,7 @@ package ui
 import (
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,9 +54,18 @@ func TestLinkPaneRowsKeepsHalvesOfABrokenWordPlain(t *testing.T) {
 		t.Fatalf("linked %q", got)
 	}
 
-	// Where the session's checkout names widgets, the reference that starts a row after an
-	// ordinary word wrap links; the halves of broken words still do not.
+	// "y/widgets#43" is the tail of an owner nobody can read, and whole it names another owner
+	// than the checkout's, so even the checkout cannot settle widgets#7.
 	ctx := worklink.Context{Names: map[string]string{"widgets": "example-org/widgets"}}
+	if got := linksIn(linkPaneRows(rows, 28, ctx)); got != nil {
+		t.Fatalf("linked %q beside a cut owner", got)
+	}
+
+	// Any owner a seam cuts through is one nobody can read whole: the seam may join one word or
+	// part two. So each cut widgets reference, "example-org/widg|ets#5198" too, keeps widgets#7
+	// plain. With the cut words naming another repository, the reference that starts a row after
+	// an ordinary word wrap links; the halves of the broken word still do not.
+	rows = slices.Concat(rows[:2], []string{"  │ Merge example-org/gadg", "  │ ets#5198 and", "  │ and then"}, rows[6:8], rows[10:])
 	got := linksIn(linkPaneRows(rows, 28, ctx))
 	want := []string{"widgets#7 -> " + widgetsIssue + "7"}
 	if !reflect.DeepEqual(got, want) {

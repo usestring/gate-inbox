@@ -1,0 +1,4 @@
+go test fuzz v1
+string("00 \x1bX#1")
+byte('\x1c')
+uint64(4294967295)

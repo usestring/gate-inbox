@@ -306,7 +306,11 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 			refresh = m.selectLaunchedRemote(msg)
 		}
 		m.rememberTool(msg.autoTool)
-		m.reportDone("auto: started " + msg.autoTool + " on " + msg.host)
+		done := "auto: started " + msg.autoTool + " on " + msg.host
+		if msg.session.Warning != "" {
+			done += " (" + cleanText(msg.session.Warning) + ")"
+		}
+		m.reportDone(done)
 		return refresh
 	}
 	m.form.hostLaunching = false
@@ -317,7 +321,11 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 	}
 	m.form.prompt.release()
 	m.form = form{}
-	return m.selectLaunchedRemote(msg)
+	refresh := m.selectLaunchedRemote(msg)
+	if msg.session.Warning != "" {
+		m.errBar.text = cleanText(msg.session.Warning)
+	}
+	return refresh
 }
 
 func (m *Model) selectLaunchedRemote(msg remoteLaunchedMsg) tea.Cmd {

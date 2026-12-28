@@ -1,0 +1,4 @@
+go test fuzz v1
+string("ABC-1.-#1")
+uint64(1048575)
+uint16(29)

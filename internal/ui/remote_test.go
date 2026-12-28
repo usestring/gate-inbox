@@ -323,9 +323,13 @@ func TestNewSessionCardOffersTheDestinationWithEverythingElse(t *testing.T) {
 	m.applyRemoteSnapshot(remotePollResult{host: "worker", at: time.Now(), snapshot: sessioncmd.HostSnapshot{
 		StatusesStale: new(false), Sessions: []sessioncmd.HostSession{{ID: "ask", Status: "waiting"}},
 	}})
-	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session"}})
+	const warning = "account CAROL3 is unavailable; launched on the CLI's own login"
+	m.finishRemoteLaunch(remoteLaunchedMsg{host: "worker", session: sessioncmd.HostSession{ID: "new-session", Warning: warning}})
 	if m.mode != modeRemoteSessions || m.remote.selected != (remoteSessionKey{"worker", "new-session"}) {
 		t.Fatalf("launch did not select the new worker session: %+v", m.remote.selected)
+	}
+	if m.errBar.text != warning {
+		t.Fatalf("status line = %q, want the worker's warning", m.errBar.text)
 	}
 }
 

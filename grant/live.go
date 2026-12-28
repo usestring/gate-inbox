@@ -198,27 +198,40 @@ func commandAllowed(pattern, command string) bool {
 // is read as the shell reads it, to the end of its line with no escapes, so a
 // backslash before its newline does not join the next line to it. A # starts
 // a comment only where the shell starts a word: unquoted, after an unescaped
-// blank or at the start. Inside quotes it is text and the scan goes on.
+// blank or at the start.
+//
+// Quotes are read as bash and zsh read them. Inside single quotes everything
+// is text. Inside double quotes only $ and a backquote still substitute, so a
+// parenthesis or separator there is text. A line break counts wherever it
+// is, and a quote left open counts, since the scan cannot be sure what the
+// shell makes of either.
 func HasMeta(command string) bool {
 	var quote byte
 	blank := true
 	for i := 0; i < len(command); i++ {
 		c := command[i]
 		switch {
+		case c == '\n' || c == '\r':
+			return true
 		case quote != 0 && c == quote:
 			quote = 0
-		case quote != '\'' && c == '\\':
+		case quote == '\'':
+		case c == '\\':
 			i++
-		case quote == 0 && c == '#' && blank:
+		case quote == '"':
+			if c == '$' || c == '`' {
+				return true
+			}
+		case c == '#' && blank:
 			return strings.ContainsAny(command[i:], "\n\r")
-		case quote == 0 && (c == '\'' || c == '"'):
+		case c == '\'' || c == '"':
 			quote = c
 		case c == '(' || c == ')' || strings.ContainsRune(CommandMeta, rune(c)):
 			return true
 		}
 		blank = quote == 0 && (c == ' ' || c == '\t')
 	}
-	return false
+	return quote != 0
 }
 
 // commandMatches matches one command, already trimmed, against a Bash rule's

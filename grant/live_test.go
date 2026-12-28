@@ -42,6 +42,17 @@ func TestAllowsReadsBashRulesNarrowly(t *testing.T) {
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \"a\\\" # $(id)\""), false},
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch 'a' # $(id)"), true},
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \\(x\\)"), true},
+		// A parenthesis inside quotes is text to the shell.
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "fix(ui): keep the draft"`), true},
+		{Grant{KindRule, "Bash(python3 -c:*)"}, bash(`python3 -c "print(1)"`), true},
+		{Grant{KindRule, "Bash(jq -r:*)"}, bash(`jq -r 'map(.x)' a.json`), true},
+		{Grant{KindRule, "Bash(jq -r:*)"}, bash(`jq -r '$x | ; & > y'`), true},
+		// Double quotes still substitute; an open quote is not read.
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "$(id)"`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash("git commit -m \"`id`\""), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "fix(ui)" (id)`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m 'x`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash("git commit -m 'a\nb'"), false},
 		{Grant{KindRule, "Bash(bash ./scripts/:*)"}, bash("bash ./scripts/x.sh"), true},
 		{Grant{KindRule, "Bash(npm run test)"}, bash("npm run test"), true},
 		{Grant{KindRule, "Bash(npm run test)"}, bash("npm run test -- -u"), false},

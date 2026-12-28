@@ -35,6 +35,12 @@ func TestAllowsReadsBashRulesNarrowly(t *testing.T) {
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch (id)"), false},
 		// An escaped or mid-word # is not a comment.
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch --tag=v1#2 \\#x"), true},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch x\\ # $(id)"), false},
+		// A quoted # is text, so what follows it still runs.
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \" # $(id)\""), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch ' # x' $(id)"), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \"a\\\" # $(id)\""), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch 'a' # $(id)"), true},
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \\(x\\)"), true},
 		{Grant{KindRule, "Bash(bash ./scripts/:*)"}, bash("bash ./scripts/x.sh"), true},
 		{Grant{KindRule, "Bash(npm run test)"}, bash("npm run test"), true},

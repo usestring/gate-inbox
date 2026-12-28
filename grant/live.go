@@ -196,17 +196,27 @@ func commandAllowed(pattern, command string) bool {
 // A parenthesis counts too: bash opens a subshell with one, and zsh runs a
 // command for =(...) and for a glob qualifier such as *(e:...:). A comment
 // is read as the shell reads it, to the end of its line with no escapes, so a
-// backslash before its newline does not join the next line to it.
+// backslash before its newline does not join the next line to it. A # starts
+// a comment only where the shell starts a word: unquoted, after an unescaped
+// blank or at the start. Inside quotes it is text and the scan goes on.
 func HasMeta(command string) bool {
+	var quote byte
+	blank := true
 	for i := 0; i < len(command); i++ {
-		switch c := command[i]; {
-		case c == '\\':
+		c := command[i]
+		switch {
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != '\'' && c == '\\':
 			i++
-		case c == '#' && (i == 0 || command[i-1] == ' ' || command[i-1] == '\t'):
+		case quote == 0 && c == '#' && blank:
 			return strings.ContainsAny(command[i:], "\n\r")
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
 		case c == '(' || c == ')' || strings.ContainsRune(CommandMeta, rune(c)):
 			return true
 		}
+		blank = quote == 0 && (c == ' ' || c == '\t')
 	}
 	return false
 }

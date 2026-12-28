@@ -299,6 +299,8 @@ func (s *Store) RequestCatalogNames(host, viewer string, names []string, now tim
 	if viewer == "" {
 		return false, nil
 	}
+	// No more names than could ever wait, so one call's work under the write lock is bounded too.
+	names = names[:min(len(names), catalogWantedCap)]
 	at := encodeTime(now)
 	tx, err := s.db.Begin()
 	if err != nil {

@@ -199,7 +199,7 @@ func (l *lister) ask(query string, vars map[string]string) (catalogPage, bool) {
 		} else {
 			l.health = Health{Reason: "could not read gh's response"}
 		}
-		l.partial(l.health.Reason)
+		l.partial("gh's response could not be read")
 		l.stopped = true
 		return page, false
 	}
@@ -225,10 +225,12 @@ func (l *lister) ask(query string, vars map[string]string) (catalogPage, bool) {
 		l.partial("GitHub rate limit reached")
 		l.stopped = true
 		return page, false
+	// Fixed reasons rather than GitHub's own wording: the reason reaches the log, and GitHub's
+	// messages name the organisation or repository they are about.
 	case len(page.Errors) > 0:
-		l.partial("GitHub reported an error: " + firstLine(page.Errors[0].Message))
+		l.partial("GitHub reported an error (" + page.Errors[0].Type + ")")
 	case runErr != nil:
-		l.partial(ghReason(runErr))
+		l.partial("gh exited with an error")
 	}
 	if page.sso != "" {
 		l.partial("single sign-on withheld part of the listing")

@@ -589,8 +589,8 @@ func TestWakeAllWakesEveryHibernatedSessionAndNoDeadOne(t *testing.T) {
 	if _, again := m.runListAction(keymap.WakeAll, tea.KeyPressMsg{}); again != nil {
 		t.Fatal("a second press started another wake-all run")
 	}
-	if !strings.Contains(m.errBar.text, "already waking") {
-		t.Fatalf("err bar on a second press = %q", m.errBar.text)
+	if line := m.bulkLine(); !strings.Contains(line, "already queued") || m.bulk.total != 2 {
+		t.Fatalf("status on a second press = %q with %d in the run, want both already queued", line, m.bulk.total)
 	}
 	m.drainBulk(t, cmd)
 

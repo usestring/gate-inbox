@@ -110,8 +110,8 @@ func TestBulkReviveStartsOneSessionPerTurn(t *testing.T) {
 	if got := liveCount(m, sessions); got != 0 {
 		t.Fatalf("%d sessions started before the run had a turn", got)
 	}
-	if !strings.Contains(m.errBar.text, "reviving 1 of 3") {
-		t.Fatalf("status = %q, want the run's progress", m.errBar.text)
+	if !strings.Contains(m.statusLine(), "reviving 1 of 3") {
+		t.Fatalf("status = %q, want the run's progress", m.statusLine())
 	}
 
 	answered := ask(cmd)
@@ -142,8 +142,8 @@ func TestBulkReviveStartsOneSessionPerTurn(t *testing.T) {
 		}
 		turns.settle(inFlight[0])
 	}
-	if m.errBar.text != "" {
-		t.Fatalf("status after a clean run = %q", m.errBar.text)
+	if !m.errBar.worked() || m.errBar.text != "revived 3" {
+		t.Fatalf("status after a clean run = %q, want the count as an outcome", m.errBar.text)
 	}
 }
 
@@ -180,11 +180,11 @@ func TestBulkReviveWaitsOffTheEventLoopAndEscStopsIt(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	updated, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-	*m = *updated.(*Model)
+	m.pressEsc()
+	m.pressEsc()
 	if m.bulk != nil {
 		release()
-		t.Fatal("esc left the run going")
+		t.Fatal("esc twice left the run going")
 	}
 	if !strings.Contains(m.errBar.text, "stopped with 3 not started") {
 		release()
@@ -192,7 +192,7 @@ func TestBulkReviveWaitsOffTheEventLoopAndEscStopsIt(t *testing.T) {
 	}
 
 	release()
-	updated, _ = m.Update(awaitAnswer(t, answered))
+	updated, _ := m.Update(awaitAnswer(t, answered))
 	*m = *updated.(*Model)
 	if got := liveCount(m, sessions); got != 0 {
 		t.Fatalf("%d sessions started after the run was stopped", got)
@@ -224,8 +224,8 @@ func TestBulkReviveCarriesOnPastAFailedLaunch(t *testing.T) {
 	if m.tmux.Exists(broken.ID) {
 		t.Fatal("the session with no directory was started")
 	}
-	if !strings.Contains(m.errBar.text, "revived 2, first error: working directory no longer exists") {
-		t.Fatalf("status = %q, want the count and the first error", m.errBar.text)
+	if !strings.Contains(m.errBar.text, "revived 2, 1 failed: two (working directory no longer exists") {
+		t.Fatalf("status = %q, want the count and the failure by name", m.errBar.text)
 	}
 	if slices.Contains(queuedLaunches(t, m), broken.ID) {
 		t.Fatal("the failed launch kept its turn in the queue")

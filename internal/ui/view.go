@@ -279,8 +279,23 @@ func (m *Model) focusPaneRows() int {
 
 // statusLine is the transient message: prompts, search, and self-dismissing
 // errors. It floats in a card over the frame rather than taking a row, so the
-// body keeps its height whether or not a notice is up.
+// body keeps its height whether or not a notice is up. A bulk relaunch in
+// progress keeps its own line at the top of the card, in focus as on the
+// list, so another notice neither hides its countdown nor is hidden by it.
 func (m *Model) statusLine() string {
+	bulk, notice := m.bulkLine(), m.statusNotice()
+	switch {
+	case bulk == "":
+		return notice
+	case notice == "":
+		return bulk
+	default:
+		return bulk + "\n" + notice
+	}
+}
+
+// statusNotice is statusLine without the bulk relaunch's line.
+func (m *Model) statusNotice() string {
 	switch {
 	// Errors outrank the focus notices: a scrolled or focused pane must
 	// not hide a failure report.

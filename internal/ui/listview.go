@@ -1213,6 +1213,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	// what the session is really doing, only that the label has sat over a
 	// screen that has not moved for longer than any turn runs.
 	marks := ""
+	// A dead row waiting in a bulk relaunch says so, and where it is in the
+	// queue, rather than reading as one nothing is happening to.
+	if queued := m.bulkQueuedLabel(sess.ID); queued != "" {
+		marks += " " + queued
+	}
 	if m.isStale(sess) {
 		marks += " " + statusTint(status.Errored, "stale")
 	}

@@ -3216,6 +3216,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bulkRetryMsg:
 		return m, m.retryBulk(msg)
 
+	case bulkTickMsg:
+		m.bulkTicked(msg)
+		return m, nil
+
 	case adoptTickMsg:
 		if m.adoptBusy {
 			// One scan at a time: two at once would each think a pane the

@@ -38,10 +38,13 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
-	// closeoutPrompt tells the agent to keep working until only an external
-	// dependency is left, then to end the session itself with the nuke skill.
+	// closeoutPrompt tells the agent to keep working, including on other
+	// valuable work it found along the way, until only an external dependency
+	// is left, then to end the session itself with the nuke skill.
 	closeoutPrompt = closeoutPromptPrefix + "Follow these priorities in order.\n\n" +
-		"1. Do the outstanding work from this session. Keep going while you can take any step toward the original objective.\n" +
+		"1. Do the outstanding work from this session. Keep going while you can take any step toward the original objective. " +
+		"If you found other work that would be valuable to complete while working through this session and then pick that up as well " +
+		"either within the current session or as a new one. Use your judgment.\n" +
 		"2. The only reason to stop is an external dependency: waiting for time to pass, or for an action by someone " +
 		"other than the person who started this session.\n" +
 		"3. If no work is left, or all that is left waits on that external dependency, end this session with the nuke skill."

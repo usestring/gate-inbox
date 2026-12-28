@@ -99,7 +99,8 @@ func staleHome(t *testing.T) string {
 
 // installFakeManager puts an executable at the path launch.Executable reads,
 // so a delegated spawn runs it instead of the real manager. It writes its
-// caller and its argv to argvFile and prints one session as JSON.
+// caller and its argv to argvFile and prints one session as JSON, with a
+// spawn's warning.
 func installFakeManager(t *testing.T, home, argvFile string) {
 	t.Helper()
 	bin := filepath.Join(home, "bin")
@@ -108,7 +109,7 @@ func installFakeManager(t *testing.T, home, argvFile string) {
 	}
 	script := "#!/bin/sh\n" +
 		"{ echo \"$GATE_INBOX_SESSION_ID\"; for a in \"$@\"; do echo \"$a\"; done; } > " + argvFile + "\n" +
-		"echo '{\"id\":\"delegated1\",\"name\":\"reach-census\"}'\n"
+		"echo '{\"id\":\"delegated1\",\"name\":\"reach-census\",\"warning\":\"account CAROL3 is unavailable\"}'\n"
 	if err := os.WriteFile(filepath.Join(bin, "gate-inbox"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake manager: %v", err)
 	}
@@ -131,8 +132,8 @@ func TestCreateSessionDelegatesWhenTheServerIsStale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
-	if created.ID != "delegated1" {
-		t.Errorf("created = %+v, want the delegate's row", created)
+	if created.ID != "delegated1" || created.AccountNote != "account CAROL3 is unavailable" {
+		t.Errorf("created = %+v, want the delegate's row and its warning", created)
 	}
 	raw, err := os.ReadFile(argvFile)
 	if err != nil {

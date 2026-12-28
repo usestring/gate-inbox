@@ -292,7 +292,7 @@ func runSpawn(out io.Writer, sessions sessionCommands, args []string, sessionID 
 	if created.TrackUsageAs != "" {
 		fmt.Fprintln(os.Stderr, trackusage.LaunchLine(created.TrackUsageAs))
 	}
-	return cmdline.Emit(out, *asJSON, created, "created "+sessioncmd.FormatSession(created))
+	return cmdline.Emit(out, *asJSON, sessioncmd.SpawnResult{Session: created, Warning: created.AccountNote}, "created "+sessioncmd.FormatSession(created))
 }
 
 // argList collects a repeated flag whole, where stringList splits on commas:

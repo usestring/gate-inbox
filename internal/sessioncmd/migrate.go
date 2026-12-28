@@ -5,6 +5,7 @@ package sessioncmd
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -202,11 +203,13 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 			return Session{}, err
 		}
 	}
-	var account string
+	var account, accountNote string
 	if opts.accountOverride != nil {
 		account = *opts.accountOverride
 	} else if provider == "" {
-		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID})
+		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID,
+			Warn: func(why string) { accountNote = why }})
+		accountNote = onOwnLogin(accountNote, account)
 	}
 	if err != nil {
 		return Session{}, err
@@ -262,7 +265,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	accounts.RecordLaunch(sess.ID, sess.Tool, sess.Account)
 	_ = runtime.driver.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name))
 	moved := runtime.sessionInfo(sess, true, false)
-	moved.AccountNote = providerNote
+	moved.AccountNote = strings.Join(slices.DeleteFunc([]string{providerNote, accountNote}, func(note string) bool { return note == "" }), "; ")
 	// The new session is running either way, so it is named with the error:
 	// a caller that retries on an error alone would start a second one.
 	if err := retireMigrated(s, runtime, source, sess, retire); err != nil {

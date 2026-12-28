@@ -797,6 +797,40 @@ func TestCleanupChildrenForwardsItsFilters(t *testing.T) {
 	}
 }
 
+// ownLoginWarning is a spawn's note after its chosen account proved
+// unavailable.
+const ownLoginWarning = "account CAROL3 is unavailable: its secret version is disabled; launched on the CLI's own login"
+
+// A spawn that fell back says so in its text and, as warning, in its JSON;
+// one that did not has no warning field at all.
+func TestSpawnReportsAFallbackWarning(t *testing.T) {
+	fell := sampleSession()
+	fell.AccountNote = ownLoginWarning
+	var text bytes.Buffer
+	if err := runSpawn(&text, &fakeSessions{session: fell}, []string{"--name", "fell-back"}, "cafe0001"); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if !strings.Contains(text.String(), "("+ownLoginWarning+")") {
+		t.Fatalf("spawn text = %q", text.String())
+	}
+	for _, tc := range []struct {
+		session sessioncmd.Session
+		want    any
+	}{{fell, ownLoginWarning}, {sampleSession(), nil}} {
+		var out bytes.Buffer
+		if err := runSpawn(&out, &fakeSessions{session: tc.session}, []string{"--name", "fell-back", "--json"}, "cafe0001"); err != nil {
+			t.Fatalf("spawn --json: %v", err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("spawn --json printed %q: %v", out.String(), err)
+		}
+		if got["id"] != "beef1234" || got["warning"] != tc.want {
+			t.Fatalf("spawn --json = %s, want warning %v", out.String(), tc.want)
+		}
+	}
+}
+
 func TestSpawnKeepReachesCreate(t *testing.T) {
 	fake := &fakeSessions{session: sampleSession()}
 	if err := runSpawn(&bytes.Buffer{}, fake, []string{"--name", "kept", "--keep"}, "cafe0001"); err != nil {

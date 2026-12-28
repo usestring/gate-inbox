@@ -1629,6 +1629,36 @@ func TestCreateSessionForwardsTheModel(t *testing.T) {
 	}
 }
 
+// A spawn that fell back to the CLI's own login says so in create_session's
+// text and as the structured result's warning; one that did not has no
+// warning field.
+func TestCreateSessionReportsAFallbackWarning(t *testing.T) {
+	const warning = "account CAROL3 is unavailable: its secret version is disabled; launched on the CLI's own login"
+	for _, want := range []string{warning, ""} {
+		fake := &fakeSessionCommands{created: sessioncmd.Session{ID: "beef1234", Name: "worker", Tool: "claude", AccountNote: want}}
+		session := connectServer(t, serverWithFakes(t, fake))
+		result := callTool(t, session, "create_session", map[string]any{"name": "worker", "tool": "claude", "prompt": "go"})
+		if result.IsError {
+			t.Fatalf("create_session failed: %+v", result.Content)
+		}
+		text := result.Content[0].(*mcp.TextContent).Text
+		structured, ok := result.StructuredContent.(map[string]any)
+		if !ok || structured["id"] != "beef1234" {
+			t.Fatalf("structured = %#v", result.StructuredContent)
+		}
+		got, has := structured["warning"]
+		if want == "" {
+			if has || strings.Contains(text, "own login") {
+				t.Fatalf("a spawn with nothing to warn about reported %q / %q", got, text)
+			}
+			continue
+		}
+		if got != want || !strings.Contains(text, "("+want+")") {
+			t.Fatalf("warning = %v, text = %q; want %q in both", got, text, want)
+		}
+	}
+}
+
 func TestCreateSessionForwardsKeep(t *testing.T) {
 	fake := &fakeSessionCommands{}
 	session := connectServer(t, serverWithFakes(t, fake))

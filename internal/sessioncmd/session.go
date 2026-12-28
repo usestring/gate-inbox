@@ -98,13 +98,16 @@ type Session struct {
 	ReplacedBy string `json:"-"`
 	// AccountNote says why a session runs somewhere other than asked:
 	// create_session fills it in when the named account is spent and the
-	// session runs on another, or its provider stepped aside; revive_session
-	// and unpark when the session came back on the CLI's own login because
-	// its account's secret could not be read; and a migration when the new
-	// session stepped aside from its provider.
+	// session runs on another, when no account it was given could be used
+	// and it launched on the CLI's own login, or its provider stepped aside;
+	// revive_session and unpark when the session came back on the CLI's own
+	// login because its account's secret could not be read; and a migration
+	// when the new session stepped aside from its provider or launched on
+	// the CLI's own login.
 	// It reaches the caller in the result's text line (FormatSession) rather
 	// than as a schema field: Session is the output schema of most tools,
 	// and every session's tool list would carry the field for a rare note.
+	// A spawn's result carries it as SpawnResult.Warning instead.
 	AccountNote string `json:"-"`
 	// Permissions is only filled in by a list, which reads every grant in
 	// one query; see grant.go.
@@ -112,6 +115,14 @@ type Session struct {
 	// ReleasedTasks is filled in only by the calls that end a session for
 	// good, archive and kill, which hand its claims back to the task list.
 	ReleasedTasks int `json:"released_tasks,omitempty" jsonschema:"how many tasks this archive or kill handed back to pending: claims this session (and, on an archive, everything filed with it) held in progress, which any agent can now claim"`
+}
+
+// SpawnResult is a new session as spawn --json and create_session report
+// it: the session, and its AccountNote as Warning, which only a spawn's
+// result has room for (see Session.AccountNote).
+type SpawnResult struct {
+	Session
+	Warning string `json:"warning,omitempty" jsonschema:"why the session runs somewhere other than asked, such as on the CLI's own login because no account it was given could be used"`
 }
 
 type SessionScreen struct {

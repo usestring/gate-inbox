@@ -634,6 +634,7 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 		settingsFieldArchiveConfirm:  row(settingsFieldArchiveConfirm, "ask before killing", normalizeArchiveConfirm(m.settings.archiveConfirm)),
 		settingsFieldDeleteConfirm:   row(settingsFieldDeleteConfirm, "ask before deleting", normalizeConfirmAsk(m.settings.deleteConfirm)),
 		settingsFieldRestartConfirm:  row(settingsFieldRestartConfirm, "ask before restarting", normalizeConfirmAsk(m.settings.restartConfirm)),
+		settingsFieldReviveConfirm:   row(settingsFieldReviveConfirm, "ask before reviving", normalizeConfirmAsk(m.settings.reviveConfirm)),
 		settingsFieldTool:            row(settingsFieldTool, "default tool", toolValue),
 		settingsFieldAccountRouting:  row(settingsFieldAccountRouting, "launch accounts", m.settings.launchAccountValue()),
 		settingsFieldNewSessionAgent: row(settingsFieldNewSessionAgent, "new session agent", normalizeNewSessionAgent(m.settings.newSessionAgent)),

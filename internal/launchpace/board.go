@@ -2,8 +2,9 @@ package launchpace
 
 import "github.com/usestring/gate-inbox/internal/config"
 
-// FromConfig applies the board's [relaunch] settings, and the host memory
-// guard when memoryGuard says the experiment is on.
+// FromConfig applies the board's [relaunch] settings, the roomy pace while
+// the host has room, and the host memory guard when memoryGuard says the
+// experiment is on.
 func FromConfig(dir string, r config.Relaunch, settled Settled, memoryGuard bool) *Pacer {
 	p := New(dir, Limits{
 		MaxInFlight: r.MaxInFlight,
@@ -12,6 +13,7 @@ func FromConfig(dir string, r config.Relaunch, settled Settled, memoryGuard bool
 		Settle:      r.Settle.Duration,
 		LoadPerCPU:  r.LoadPerCPU,
 	}, settled)
+	p.room = hostRoom
 	if memoryGuard {
 		p.underMemoryPressure = hostMemoryPressure
 	}

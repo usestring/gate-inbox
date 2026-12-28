@@ -790,7 +790,7 @@ func TestReviveAllRecreatesEveryDeadSession(t *testing.T) {
 	m.applyCmd(t, m.refreshCmd())
 
 	_, cmd := m.reviveAllDead()
-	if m.drainBulk(t, cmd); m.errBar.text != "" {
+	if m.drainBulk(t, cmd); m.errBar.text != "" && !m.errBar.worked() {
 		t.Fatalf("revive all: %q", m.errBar.text)
 	}
 	for _, sess := range m.visibleSessions() {
@@ -1444,7 +1444,7 @@ func TestReviveGroupBringsBackEverySessionInside(t *testing.T) {
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	_, cmd := m.reviveSelected()
-	if m.drainBulk(t, cmd); m.errBar.text != "" {
+	if m.drainBulk(t, cmd); m.errBar.text != "" && !m.errBar.worked() {
 		t.Fatalf("revive group: %q", m.errBar.text)
 	}
 	for _, sess := range m.visibleSessions() {

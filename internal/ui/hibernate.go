@@ -228,10 +228,10 @@ func (m *Model) wakeHibernatedSession(sess store.Session) error {
 
 // wakeAllHibernated wakes every hibernated session in the current view, each
 // on its own conversation, the way entering one does. A row that really died
-// is left alone: revive-all is for those. They come back one at a time
-// through the relaunch queue, asking first when there are many (see
+// is left alone: revive-all is for those. They come back in turn through
+// the relaunch queue, asking first when there are many (see
 // bulkrelaunch.go), and like reviveMany it carries on past a failure and
-// names the first one.
+// names the ones that failed.
 func (m *Model) wakeAllHibernated() (tea.Model, tea.Cmd) {
 	// The store's set rather than the last refresh, as isHibernated reads
 	// it, but once for the whole view instead of once per row.

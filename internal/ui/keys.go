@@ -205,9 +205,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// esc has no default binding on the list, which makes it the stop for a
-	// paced relaunch the status line is counting down (bulkrelaunch.go).
+	// paced relaunch the status line is counting down (bulkrelaunch.go). It
+	// takes two in a row: esc is also how the operator backs out of
+	// everything else, and one pressed out of habit must not drop the rest
+	// of a long run.
 	if m.bulk != nil && msg.String() == "esc" {
-		m.stopBulk()
+		m.escBulk()
 		return m, nil
 	}
 

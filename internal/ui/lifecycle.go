@@ -250,7 +250,7 @@ func (m *Model) restoreAllDead() (tea.Model, tea.Cmd) {
 }
 
 // reviveMany leaves pickers to individual revives because they need input
-// in each pane, and brings the rest back one at a time (relaunchMany),
+// in each pane, and brings the rest back in turn (relaunchMany),
 // asking first when ask is set and there are many. where names the group
 // they came from, for the question.
 func (m *Model) reviveMany(sessions []store.Session, emptyNotice, where string, ask bool) (tea.Model, tea.Cmd) {

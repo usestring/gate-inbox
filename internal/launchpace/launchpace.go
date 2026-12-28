@@ -14,6 +14,14 @@
 // and written, so the board, the CLI and every session's MCP server share
 // one queue.
 //
+// While the host has room -- its CPUs mostly idle over the last few seconds
+// and memory not short (see Room) -- the pacer goes faster: up to
+// Limits.RoomInFlight launches at once, Limits.RoomGap apart. Each look
+// samples afresh within a few seconds, so once launches fill the CPUs the
+// next look is back on the default pace. A max_in_flight or min_gap the
+// operator set is kept with or without room. Room is judged in each process
+// and never written to the shared file, whose format is unchanged.
+//
 // A session its account's limit has already cut off can run nothing until
 // it moves, so its move goes ahead (TryAhead): while one is waiting no
 // routine relaunch is admitted, and it may start beside one launch still
@@ -48,6 +56,10 @@ const (
 	// DefaultAheadInFlight is how many launches may be unsettled when one
 	// going ahead is admitted.
 	DefaultAheadInFlight = 2
+	// DefaultRoomInFlight and DefaultRoomGap are the pace while the host
+	// has room, where the config leaves max_in_flight and min_gap unset.
+	DefaultRoomInFlight = 4
+	DefaultRoomGap      = time.Second
 )
 
 // aheadHold is how long a refused TryAhead holds routine launches back: a
@@ -82,9 +94,29 @@ type Limits struct {
 	// AheadInFlight is how many launches may be unsettled when one going
 	// ahead is admitted; never fewer than MaxInFlight.
 	AheadInFlight int
+	// RoomInFlight is MaxInFlight while the host has room. Left zero it is
+	// MaxInFlight when that was set, else DefaultRoomInFlight.
+	RoomInFlight int
+	// RoomGap is MinGap while the host has room. Left zero it is MinGap
+	// when that was set, else DefaultRoomGap.
+	RoomGap time.Duration
 }
 
 func (l Limits) withDefaults() Limits {
+	// An explicit limit holds with or without room, so these are read
+	// before the defaults fill the fields they copy.
+	if l.RoomInFlight <= 0 {
+		l.RoomInFlight = DefaultRoomInFlight
+		if l.MaxInFlight > 0 {
+			l.RoomInFlight = l.MaxInFlight
+		}
+	}
+	if l.RoomGap <= 0 {
+		l.RoomGap = DefaultRoomGap
+		if l.MinGap > 0 {
+			l.RoomGap = l.MinGap
+		}
+	}
 	if l.MaxInFlight <= 0 {
 		l.MaxInFlight = DefaultMaxInFlight
 	}
@@ -105,17 +137,56 @@ func (l Limits) withDefaults() Limits {
 		l.AheadInFlight = DefaultAheadInFlight
 	}
 	l.AheadInFlight = max(l.AheadInFlight, l.MaxInFlight)
+	l.RoomInFlight = max(l.RoomInFlight, l.MaxInFlight)
+	l.RoomGap = min(l.RoomGap, l.MinGap)
 	return l
 }
 
 // Gap is the time between two launch starts at a load average per CPU of
 // load: MinGap up to LoadPerCPU, then in proportion to it, at most MaxGap.
 func (l Limits) Gap(load float64) time.Duration {
+	return l.gap(load, false)
+}
+
+// gap is Gap, from RoomGap rather than MinGap while the host has room.
+func (l Limits) gap(load float64, room bool) time.Duration {
 	l = l.withDefaults()
-	if load <= l.LoadPerCPU {
-		return l.MinGap
+	least := l.MinGap
+	if room {
+		least = l.RoomGap
 	}
-	return min(time.Duration(float64(l.MinGap)*load/l.LoadPerCPU), l.MaxGap)
+	if load <= l.LoadPerCPU {
+		return least
+	}
+	return min(time.Duration(float64(least)*load/l.LoadPerCPU), l.MaxGap)
+}
+
+// HoldReason is why a launch is not admitted yet.
+type HoldReason int
+
+const (
+	// HoldGap is the least time between two launch starts.
+	HoldGap HoldReason = iota
+	// HoldBusy is a gap stretched, or the roomy pace withheld, because the
+	// host's CPUs or memory are busy.
+	HoldBusy
+	// HoldStarting is launches still on their way to their prompts.
+	HoldStarting
+	// HoldAhead is a launch going ahead of the routine ones.
+	HoldAhead
+)
+
+// Hold is why a launch was not admitted on its last look, and the earliest
+// it could be: the end of the gap, or for HoldStarting the time the oldest
+// launch in flight stops being waited on even if it never settles.
+type Hold struct {
+	Reason   HoldReason
+	Until    time.Time
+	InFlight int
+	Limit    int
+	// Room is the host's headroom on that look; Known is false where the
+	// pacer does not sample it.
+	Room Room
 }
 
 // Settled says whether the session launched at since has come to rest. It
@@ -134,6 +205,10 @@ type Pacer struct {
 	sleep               func(ctx context.Context, d time.Duration) error
 	load                func() (float64, bool)
 	underMemoryPressure func() bool
+	// room is the host's headroom (hostRoom), or nil to keep the default
+	// pace throughout. It is asked before the queue's lock is taken, since
+	// a fresh sample can take a quarter of a second.
+	room func() Room
 }
 
 // New is the pacer whose state lives in dir.
@@ -200,7 +275,8 @@ func (s Slot) Cancel() {
 // Try admits a launch of id now, or says ErrBusy or ErrMemoryPressure and
 // how long until the next look is worth making.
 func (p *Pacer) Try(id string) (Slot, time.Duration, error) {
-	return p.try(id, p.limits.MaxInFlight, false)
+	slot, wait, _, err := p.try(id, p.limits.MaxInFlight, p.limits.RoomInFlight, false)
+	return slot, wait, err
 }
 
 // TryAhead is Try for a launch that goes ahead of the rest: one whose
@@ -208,22 +284,35 @@ func (p *Pacer) Try(id string) (Slot, time.Duration, error) {
 // AheadInFlight launches are unsettled, and while it is refused no Try is
 // admitted, for up to aheadHold after its last look.
 func (p *Pacer) TryAhead(id string) (Slot, time.Duration, error) {
-	return p.try(id, p.limits.AheadInFlight, true)
+	slot, wait, _, err := p.try(id, p.limits.AheadInFlight, max(p.limits.AheadInFlight, p.limits.RoomInFlight), true)
+	return slot, wait, err
 }
 
 // TryWarm lets a bounded triage lookahead fill while earlier launches are
 // still starting. It shares the launch gap and yields to queued priority moves.
 func (p *Pacer) TryWarm(id string, limit int) (Slot, time.Duration, error) {
-	return p.try(id, limit, false)
+	slot, wait, _, err := p.try(id, limit, limit, false)
+	return slot, wait, err
 }
 
-func (p *Pacer) try(id string, limit int, ahead bool) (Slot, time.Duration, error) {
+// try admits id while fewer than limit launches are unsettled, or roomLimit
+// while the host has room, and otherwise says why not in a Hold.
+func (p *Pacer) try(id string, limit, roomLimit int, ahead bool) (Slot, time.Duration, Hold, error) {
 	if p.underMemoryPressure != nil && p.underMemoryPressure() {
-		return Slot{}, pollEvery, ErrMemoryPressure
+		return Slot{}, pollEvery, Hold{}, ErrMemoryPressure
+	}
+	var room Room
+	if p.room != nil {
+		room = p.room()
+	}
+	roomy := room.OK()
+	if roomy {
+		limit = max(limit, roomLimit)
 	}
 	var (
 		slot Slot
 		wait time.Duration
+		hold = Hold{Limit: limit, Room: room}
 	)
 	err := p.update(func(st *state) {
 		now := p.now()
@@ -235,6 +324,7 @@ func (p *Pacer) try(id string, limit int, ahead bool) (Slot, time.Duration, erro
 			kept = append(kept, l)
 		}
 		st.InFlight = kept
+		hold.InFlight = len(kept)
 		waiting := st.Ahead[:0]
 		for _, l := range st.Ahead {
 			if l.ID == id || now.Sub(l.At) >= aheadHold || now.Before(l.At) {
@@ -247,21 +337,34 @@ func (p *Pacer) try(id string, limit int, ahead bool) (Slot, time.Duration, erro
 		if !ok {
 			load = 0
 		}
+		gap := p.limits.gap(load, roomy)
 		gapLeft := time.Duration(0)
 		if !st.Last.IsZero() && !now.Before(st.Last) {
-			gapLeft = st.Last.Add(p.limits.Gap(load)).Sub(now)
+			gapLeft = st.Last.Add(gap).Sub(now)
 		}
 		switch {
 		case !ahead && len(st.Ahead) > 0:
 			wait = pollEvery
+			hold.Reason, hold.Until = HoldAhead, now.Add(max(wait, gapLeft))
 		case len(st.InFlight) >= limit:
 			wait = pollEvery
+			free := p.limits.Settle
 			for _, l := range st.InFlight {
-				wait = min(wait, max(l.At.Add(p.limits.Settle).Sub(now), time.Millisecond))
+				left := max(l.At.Add(p.limits.Settle).Sub(now), time.Millisecond)
+				wait = min(wait, left)
+				free = min(free, left)
 			}
 			wait = max(wait, gapLeft)
+			hold.Reason, hold.Until = HoldStarting, now.Add(max(free, gapLeft))
 		case gapLeft > 0:
 			wait = gapLeft
+			hold.Reason, hold.Until = HoldGap, now.Add(gapLeft)
+			// The gap is longer than the least it could be only because
+			// the host is busy: the load stretched it, or a sample found no
+			// room for the roomy pace.
+			if gap > p.limits.gap(0, roomy) || room.Known && !roomy && p.limits.RoomGap < p.limits.MinGap {
+				hold.Reason = HoldBusy
+			}
 		default:
 			st.Last = now
 			st.InFlight = append(st.InFlight, launch{ID: id, At: now})
@@ -274,12 +377,12 @@ func (p *Pacer) try(id string, limit int, ahead bool) (Slot, time.Duration, erro
 	if err != nil {
 		// The queue file cannot be read or written: pacing fails open, since
 		// refusing every relaunch would be worse than an unpaced one.
-		return Slot{}, 0, nil
+		return Slot{}, 0, Hold{}, nil
 	}
 	if slot.p == nil {
-		return Slot{}, wait, ErrBusy
+		return Slot{}, wait, hold, ErrBusy
 	}
-	return slot, 0, nil
+	return slot, 0, Hold{}, nil
 }
 
 // Record enters a launch of id that has already started without waiting --
@@ -296,10 +399,19 @@ func (p *Pacer) Record(id string) {
 // Wait admits a launch of id once the queue lets it. Memory pressure returns
 // immediately: callers may be waiting with no deadline while the old agent runs.
 func (p *Pacer) Wait(ctx context.Context, id string) (Slot, error) {
+	return p.WaitWatch(ctx, id, nil)
+}
+
+// WaitWatch is Wait, handing watch the reason for each look that did not
+// admit the launch, so a caller can show what it is waiting on.
+func (p *Pacer) WaitWatch(ctx context.Context, id string, watch func(Hold)) (Slot, error) {
 	for {
-		slot, wait, err := p.Try(id)
+		slot, wait, hold, err := p.try(id, p.limits.MaxInFlight, p.limits.RoomInFlight, false)
 		if !errors.Is(err, ErrBusy) {
 			return slot, err
+		}
+		if watch != nil {
+			watch(hold)
 		}
 		if err := p.sleep(ctx, min(wait, pollEvery)); err != nil {
 			return Slot{}, err

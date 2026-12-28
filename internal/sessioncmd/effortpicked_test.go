@@ -114,49 +114,88 @@ func TestEffortPickedKeepsOnlyTheSessionsOwnPick(t *testing.T) {
 	EffortPickedHook(dir, "", []byte(`{"effort":"low"}`))
 }
 
-// Codex shows a level it moved to in its rollout: the Stop of a turn that ran
-// at another level than the turn before it keeps that level on the row. A
-// Plan-mode turn, a rollout that is not the thread's, and a session whose
-// turns all ran at one level write nothing.
-func TestCodexEffortHookKeepsALevelTheRolloutMovedTo(t *testing.T) {
-	t.Parallel()
-	h := effortHarness(t)
-	row := store.Session{ID: "cdx00001", Name: "codex-row", Tool: "codex", Cwd: h.caller.Cwd,
-		Group: h.caller.Group, Status: status.Idle}
-	if err := h.store.CreateSession(row); err != nil {
-		t.Fatal(err)
-	}
-	const thread = "019b0000-0000-7000-8000-000000000001"
-	rollout := filepath.Join(t.TempDir(), "rollout-2026-12-28T10-00-00-"+thread+".jsonl")
-	turn := func(effort, mode string) string {
-		return fmt.Sprintf(`{"type":"turn_context","payload":{"model":"gpt-5","effort":%q,"collaboration_mode":{"mode":%q}}}`+"\n"+
-			`{"type":"event_msg","payload":{"type":"token_count"}}`+"\n", effort, mode)
-	}
-	write := func(turns ...string) {
-		t.Helper()
-		if err := os.WriteFile(rollout, []byte(`{"type":"session_meta","payload":{"id":"`+thread+`"}}`+"\n"+strings.Join(turns, "")), 0o644); err != nil {
-			t.Fatal(err)
+// codexRollout writes a Codex rollout for thread, one turn per entry, and
+// returns its path. A turn is its id and records: a context at a level and
+// mode, a finish, or an interruption.
+type codexTurn struct {
+	id, effort, mode string
+	contexts         int    // how many turn_context records Codex wrote for it, 1 when 0
+	root             string // root_turn_id, the turn's own id when empty
+	end              string // "complete", "aborted" or "" for a turn still running
+}
+
+func writeCodexRollout(t *testing.T, path, thread string, turns ...codexTurn) {
+	t.Helper()
+	lines := []string{`{"type":"session_meta","payload":{"id":"` + thread + `"}}`}
+	for _, turn := range turns {
+		root := turn.root
+		if root == "" {
+			root = turn.id
+		}
+		if root == turn.id {
+			lines = append(lines, fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_started","turn_id":%q}}`, turn.id))
+		}
+		for range max(turn.contexts, 1) {
+			lines = append(lines, fmt.Sprintf(`{"type":"turn_context","payload":{"turn_id":%q,"root_turn_id":%q,"model":"gpt-5","effort":%q,"collaboration_mode":{"mode":%q}}}`,
+				turn.id, root, turn.effort, turn.mode),
+				`{"type":"event_msg","payload":{"type":"token_count"}}`)
+		}
+		switch turn.end {
+		case "complete":
+			lines = append(lines, fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":%q}}`, turn.id))
+		case "aborted":
+			lines = append(lines, fmt.Sprintf(`{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":%q,"reason":"interrupted"}}`, turn.id))
 		}
 	}
-	dir := h.sessions.configDir
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	write(turn("high", "default"), turn("high", "default"))
-	CodexEffortHook(dir, row.ID, thread, rollout)
-	if got := effortOf(t, h, row.ID); got != "" {
-		t.Fatalf("an unchanged level wrote %q", got)
-	}
-	write(turn("high", "default"), turn("low", "plan"))
-	CodexEffortHook(dir, row.ID, thread, rollout)
-	if got := effortOf(t, h, row.ID); got != "" {
-		t.Fatalf("a Plan-mode turn wrote %q", got)
-	}
-	write(turn("high", "default"), turn("low", "plan"), turn("xhigh", "default"))
-	CodexEffortHook(dir, row.ID, "019b0000-0000-7000-8000-000000000002", rollout)
-	if got := effortOf(t, h, row.ID); got != "" {
-		t.Fatalf("another thread's rollout wrote %q", got)
-	}
-	CodexEffortHook(dir, row.ID, thread, rollout)
-	if got := effortOf(t, h, row.ID); got != "xhigh" {
-		t.Fatalf("row effort = %q after the picker moved codex to xhigh, want xhigh", got)
+// Codex shows a level it moved to in its rollout: the Stop of a turn that ran
+// at another level than the last turn before it that finished keeps that
+// level on the row. A turn Codex wrote several contexts for is one turn, an
+// interrupted turn is no baseline, and a Plan-mode turn, a sub-turn, a
+// rollout that is not the thread's and an unchanged level write nothing.
+func TestCodexEffortHookKeepsALevelTheRolloutMovedTo(t *testing.T) {
+	t.Parallel()
+	const thread = "019b0000-0000-7000-8000-000000000001"
+	high := codexTurn{id: "t1", effort: "high", mode: "default", end: "complete"}
+	for _, tc := range []struct {
+		name   string
+		thread string
+		turns  []codexTurn
+		want   string
+	}{
+		{"unchanged", thread, []codexTurn{high, {id: "t2", effort: "high", mode: "default"}}, ""},
+		{"plan mode", thread, []codexTurn{high, {id: "t2", effort: "low", mode: "plan"}}, ""},
+		{"a sub-turn", thread, []codexTurn{high, {id: "t2", root: "t1", effort: "low", mode: "default"}}, ""},
+		{"another thread's rollout", "019b0000-0000-7000-8000-000000000002",
+			[]codexTurn{high, {id: "t2", effort: "xhigh", mode: "default"}}, ""},
+		{"moved", thread, []codexTurn{high, {id: "t2", effort: "low", mode: "plan", end: "complete"},
+			{id: "t3", effort: "xhigh", mode: "default"}}, "xhigh"},
+		{"moved in a turn with several contexts", thread,
+			[]codexTurn{high, {id: "t2", effort: "low", mode: "default", contexts: 3}}, "low"},
+		{"moved, the first turn at it interrupted", thread, []codexTurn{high,
+			{id: "t2", effort: "low", mode: "default", end: "aborted"},
+			{id: "t3", effort: "low", mode: "default", end: "complete"}}, "low"},
+		{"no earlier turn finished", thread, []codexTurn{{id: "t1", effort: "high", mode: "default", end: "aborted"},
+			{id: "t2", effort: "low", mode: "default"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := effortHarness(t)
+			row := store.Session{ID: "cdx00001", Name: "codex-row", Tool: "codex", Cwd: h.caller.Cwd,
+				Group: h.caller.Group, Status: status.Idle}
+			if err := h.store.CreateSession(row); err != nil {
+				t.Fatal(err)
+			}
+			rollout := filepath.Join(t.TempDir(), "rollout-2026-12-28T10-00-00-"+thread+".jsonl")
+			writeCodexRollout(t, rollout, thread, tc.turns...)
+			CodexEffortHook(h.sessions.configDir, row.ID, tc.thread, rollout)
+			if got := effortOf(t, h, row.ID); got != tc.want {
+				t.Fatalf("row effort = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

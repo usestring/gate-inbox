@@ -84,6 +84,9 @@ const (
 	NameSweep   Action = "name_sweep"
 	Move        Action = "move"
 
+	// PickReference lists the work references in the session's recent text to open one.
+	PickReference Action = "pick_reference"
+
 	ShowAllWork  Action = "show_all_work"
 	StatusFilter Action = "status_filter"
 	ToolFilter   Action = "tool_filter"
@@ -311,6 +314,7 @@ var Catalog = []Binding{
 	{ContextList, LeaveOut, []string{"ctrl+o"}, "leave an outside pane off the board, still running", false},
 	{ContextList, Move, []string{"ctrl+e"}, "move it to a group", false},
 	{ContextList, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
+	{ContextList, PickReference, []string{"alt+#"}, "list the PRs and tickets the session mentioned, to open one", false},
 	{ContextList, CopyJev, []string{"alt+'"}, "copy what JEV reads as left for you to copy", false},
 	{ContextList, RunJev, []string{"alt+\""}, "run the next command JEV reads as left for you to run", false},
 
@@ -425,6 +429,8 @@ var Catalog = []Binding{
 	{ContextFocus, CopySessionID, []string{"alt+/"}, "copy the agent's session id", false},
 	// ctrl+alt rather than option+letter, which belongs to snippet chords.
 	{ContextFocus, OpenLastURL, []string{"ctrl+alt+o"}, "open the most recent link the session showed", false},
+	// Option+punctuation, like the JEV keys: option+letter belongs to snippet chords.
+	{ContextFocus, PickReference, []string{"alt+#"}, "list the PRs and tickets the session mentioned, to open one", false},
 	{ContextFocus, CopyJev, []string{"alt+'"}, "copy what JEV reads as left for you to copy", false},
 	{ContextFocus, RunJev, []string{"alt+\""}, "run the next command JEV reads as left for you to run", false},
 	{ContextFocus, LastPane, []string{"ctrl+l", "alt+;"}, "back to the previous pane; again walks further back", false},

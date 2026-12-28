@@ -138,6 +138,8 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleQuickActionsKey(msg)
 	case modePanePicker:
 		return m.handlePanePickerKey(msg)
+	case modeRefPicker:
+		return m.handleRefPickerKey(msg)
 	case modeRestartWith:
 		return m.handleRestartWithKey(msg)
 	case modeApprovals:
@@ -424,6 +426,8 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		return m.unmuteAllListed()
 	case keymap.OpenLastURL:
 		return m.openSelectedLastURL()
+	case keymap.PickReference:
+		return m.openSelectedRefPicker()
 	case keymap.CopyJev:
 		return m.copySelectedWithJev()
 	case keymap.RunJev:

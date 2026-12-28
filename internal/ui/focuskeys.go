@@ -806,6 +806,8 @@ func (m *Model) handleFocusKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.copySessionID(sess)
 		case action == keymap.OpenLastURL:
 			return m, m.openLastURL(sess)
+		case action == keymap.PickReference:
+			return m, m.openRefPicker(sess)
 		case action == keymap.CopyJev:
 			return m.copyWithJev(sess)
 		case action == keymap.RunJev:

@@ -27,6 +27,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tracing"
+	"github.com/usestring/gate-inbox/internal/worklink"
 	"github.com/usestring/gate-inbox/internal/workspec"
 )
 
@@ -443,6 +444,8 @@ type Tracker struct {
 	// call per submodule, and a superproject on this board declares twenty;
 	// .gitmodules and remotes change about never, so once a while is plenty.
 	names map[string]namedRepos
+	// links is each session's link context; see LinkContext.
+	links map[string]*worklink.Context
 }
 
 type namedRepos struct {
@@ -786,11 +789,15 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 	// "go#1392" at a superproject root names the submodule at go, which is
 	// exactly the mention the bare-number rule above cannot place.
 	refs = append(refs, named...)
+	// Before enabledRefs: a link needs no provider, so a board with GitHub
+	// switched off still draws "repo#12" as one.
+	links := linkContext(repo, names, refs)
 
 	refs = t.enabledRefs(workspec.Dedupe(workspec.PruneInferred(refs)))
 
 	t.mu.Lock()
 	t.refs[session.ID] = refs
+	t.storeLinksLocked(session.ID, links)
 	t.mu.Unlock()
 
 	if traced {
@@ -1151,6 +1158,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.scans {
 		if !live[id] {
 			delete(t.scans, id)
+		}
+	}
+	for id := range t.links {
+		if !live[id] {
+			delete(t.links, id)
 		}
 	}
 

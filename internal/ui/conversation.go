@@ -348,7 +348,7 @@ func (c *conversationView) wrapped(width int) []string {
 
 func (m *Model) conversationLines(width, height int) []contentLine {
 	m.pane.box = paneBox{x: m.paneOriginX(), y: m.listChromeRows() + m.previewBodyOffset, width: width, height: height, ok: true}
-	rows := m.focusConversationRows(width, height)
+	rows := m.linkedPaneRows(m.focusConversationRows(width, height), width)
 	lines := make([]contentLine, 0, height)
 	m.paneRows.begin()
 	for i, row := range rows {

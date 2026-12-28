@@ -140,8 +140,10 @@ func TestResolveFullAndTicketReferences(t *testing.T) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
 	// A ticket key running straight into a reference is the reference's name, not a ticket.
-	if got := Resolve("ABC-12#3", ctx, nil); len(got) != 1 || got[0].Repo != "ABC-12" {
-		t.Fatalf("got %+v", got)
+	for _, text := range []string{"ABC-12#3", "ABC-1.0#3", "ABC-1.-#3"} {
+		if got := Resolve(text, ctx, nil); len(got) != 1 || got[0].Ticket != "" {
+			t.Fatalf("%q: got %+v", text, got)
+		}
 	}
 }
 
@@ -270,4 +272,45 @@ func FuzzResolveInvariants(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A name the seam cut off from its number, or cut in two, is read back across the seam, so the
+// owner written before it still contradicts the checkout.
+func TestResolveReadsANameBackAcrossSeams(t *testing.T) {
+	ctx := Context{Names: map[string]string{"widgets": "fork-org/widgets"}}
+	for _, text := range []string{
+		"example-org/widgets\n#43 then widgets#3",
+		"example-org/widg\nets#43 then widgets#3",
+		"example-org/wi\ndg\nets#43 then widgets#3",
+	} {
+		var seams []Seam
+		for i := range len(text) {
+			if text[i] == '\n' {
+				seams = append(seams, Seam{End: i, Start: i + 1})
+			}
+		}
+		if got := linkedAcross(text, ctx, seams); got != nil {
+			t.Errorf("%q: linked %q", text, got)
+		}
+		if got := linked(strings.ReplaceAll(text, "\n", ""), ctx); got[len(got)-1][0] == "widgets#3" {
+			t.Errorf("%q unwrapped links widgets#3", text)
+		}
+	}
+}
+
+// A reference that stops short of a seam inside its word is cut too: "widgets#1-" before a seam
+// may be "widgets#1-b" whole, which is no reference.
+func TestResolveWordRunningIntoASeamIsBroken(t *testing.T) {
+	ctx := Context{Names: map[string]string{"widgets": "example-org/widgets"}}
+	text := "widgets#1-\nb (widgets#2.\nx widgets#3 \nend"
+	var seams []Seam
+	for i := range len(text) {
+		if text[i] == '\n' {
+			seams = append(seams, Seam{End: i, Start: i + 1})
+		}
+	}
+	got := linkedAcross(text, ctx, seams)
+	if len(got) != 1 || got[0][0] != "widgets#3" {
+		t.Fatalf("got %q, want only widgets#3, whose word ends before the seam", got)
+	}
 }

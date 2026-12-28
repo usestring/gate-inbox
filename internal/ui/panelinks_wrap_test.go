@@ -61,10 +61,11 @@ func TestLinkPaneRowsKeepsHalvesOfABrokenWordPlain(t *testing.T) {
 		t.Fatalf("linked %q beside a cut owner", got)
 	}
 
-	// The description's "widgets#5198" starts a row its owner ended, so it too may name an owner
-	// other than the checkout's. With neither cut on screen, the reference that starts a row
-	// after an ordinary word wrap links; the halves of the broken word still do not.
-	rows = slices.Concat(rows[:4], []string{"  │ and then"}, rows[6:8], rows[10:])
+	// Any owner a seam cuts through is one nobody can read whole: the seam may join one word or
+	// part two. So each cut widgets reference, "example-org/widg|ets#5198" too, keeps widgets#7
+	// plain. With the cut words naming another repository, the reference that starts a row after
+	// an ordinary word wrap links; the halves of the broken word still do not.
+	rows = slices.Concat(rows[:2], []string{"  │ Merge example-org/gadg", "  │ ets#5198 and", "  │ and then"}, rows[6:8], rows[10:])
 	got := linksIn(linkPaneRows(rows, 28, ctx))
 	want := []string{"widgets#7 -> " + widgetsIssue + "7"}
 	if !reflect.DeepEqual(got, want) {

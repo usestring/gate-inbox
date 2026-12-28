@@ -130,22 +130,26 @@ type Seam struct{ End, Start int }
 // A bare "#12" means ctx.Repo and nothing else. Nothing breaks a tie: not recency, not whether
 // the number exists, not a title.
 //
-// A reference that ends at a seam's End or starts at its Start may be cut short -- "#51" of
+// A reference whose word runs to a seam's End or from its Start may be cut short -- "#51" of
 // "#5198", or "g/widgets#43" of "example-org/widgets#43" -- so it is Broken: never linked, and
-// never evidence of who owns a name. When it may have lost an owner, it makes the screen's word
-// on that name unreadable, so other short forms of the name stay plain too.
+// never evidence of who owns a name. Where it, or the word a seam cut, names an owner nobody can
+// read whole, the screen's word on that name is unreadable, so its other short forms stay plain.
 func Resolve(text string, ctx Context, seams []Seam) []Reference {
+	// cut is whether the word holding start:end runs into a seam: "B#1-" before one is "B#1-B"
+	// unwrapped, which is no reference at all.
 	cut := func(start, end int) bool {
-		for _, s := range seams {
-			if end == s.End || start == s.Start {
-				return true
-			}
+		if len(seams) == 0 {
+			return false
 		}
-		return false
-	}
-	cutAtStart := func(start int) bool {
+		wordStart, wordEnd := start, end
+		for wordStart > 0 && !isSpace(text[wordStart-1]) {
+			wordStart--
+		}
+		for wordEnd < len(text) && !isSpace(text[wordEnd]) {
+			wordEnd++
+		}
 		for _, s := range seams {
-			if start == s.Start {
+			if end <= s.End && s.End <= wordEnd || wordStart <= s.Start && s.Start <= start {
 				return true
 			}
 		}
@@ -162,31 +166,51 @@ func Resolve(text string, ctx Context, seams []Seam) []Reference {
 	if len(refs) == 0 && len(tickets) == 0 {
 		return nil
 	}
+	if len(refs) > 0 && len(tickets) > 0 {
+		// A key at the head of a name, "ABC-1.0#1", is part of that name, not a ticket.
+		tickets = slices.DeleteFunc(tickets, func(t Span) bool {
+			return slices.ContainsFunc(refs, func(r ref) bool { return r.start < t.End && t.Start < r.end })
+		})
+	}
 
 	// screen is what the text's own full references say about each short name.
 	var screen map[string]*claim
-	for _, r := range refs {
-		if r.repo == "" {
-			continue
-		}
-		broken := cut(r.start, r.end)
-		if r.owner == "" && !(broken && cutAtStart(r.start)) {
-			continue
-		}
+	at := func(repo string) *claim {
 		if screen == nil {
 			screen = map[string]*claim{}
 		}
-		name := strings.ToLower(r.repo)
+		name := strings.ToLower(repo)
 		c := screen[name]
 		if c == nil {
 			c = &claim{}
 			screen[name] = c
 		}
-		if broken {
-			c.unreadable = true
+		return c
+	}
+	for _, r := range refs {
+		switch {
+		case r.owner == "":
+		case cut(r.start, r.end):
+			at(r.repo).unreadable = true
+		default:
+			c := at(r.repo)
+			c.owners = addFold(c.owners, r.full(text))
+		}
+	}
+	// A seam can also hide an owner no reference in text shows: "#43" whose name and owner
+	// ended the row above, or "ets#43" whose "example-org/widg" did. Read the word across each
+	// seam whole, as the unwrapped text has it, and let any owner there make its name unreadable.
+	// Only a seam with a '#' beside it can cut a reference; where a word spans several seams,
+	// the one next to its '#' reads all of it.
+	for _, s := range seams {
+		if !hashBeside(text, s) {
 			continue
 		}
-		c.owners = addFold(c.owners, r.full(text))
+		for _, r := range scanRefs(wordAcross(text, seams, s)) {
+			if r.owner != "" {
+				at(r.repo).unreadable = true
+			}
+		}
 	}
 
 	out := make([]Reference, 0, len(refs)+len(tickets))
@@ -243,6 +267,69 @@ func Find(text string, ctx Context) []Span {
 	}
 	return spans
 }
+
+// wordAcross is the word that seam s may have cut, its pieces on either side joined, through
+// further seams where the word runs on into one. A seam out of order with text gives "".
+func wordAcross(text string, seams []Seam, s Seam) string {
+	if s.End < 0 || s.End > s.Start || s.Start > len(text) {
+		return ""
+	}
+	seamAt := func(start bool, pos int) (Seam, bool) {
+		for _, o := range seams {
+			if o.End >= 0 && o.End <= o.Start && o.Start <= len(text) && (start && o.Start == pos || !start && o.End == pos) {
+				return o, true
+			}
+		}
+		return Seam{}, false
+	}
+	var pieces []string
+	for end, hops := s.End, 0; hops <= len(seams); hops++ {
+		i := end
+		for i > 0 && !isSpace(text[i-1]) {
+			i--
+		}
+		pieces = append(pieces, text[i:end])
+		prev, ok := seamAt(true, i)
+		if !ok || prev.End >= i {
+			break
+		}
+		end = prev.End
+	}
+	slices.Reverse(pieces)
+	for start, hops := s.Start, 0; hops <= len(seams); hops++ {
+		j := start
+		for j < len(text) && !isSpace(text[j]) {
+			j++
+		}
+		pieces = append(pieces, text[start:j])
+		next, ok := seamAt(false, j)
+		if !ok || next.Start <= j {
+			break
+		}
+		start = next.Start
+	}
+	return strings.Join(pieces, "")
+}
+
+// hashBeside is whether the word ending at s.End or the one starting at s.Start holds a '#'.
+func hashBeside(text string, s Seam) bool {
+	if s.End < 0 || s.End > s.Start || s.Start > len(text) {
+		return false
+	}
+	for i := s.End; i > 0 && !isSpace(text[i-1]); i-- {
+		if text[i-1] == '#' {
+			return true
+		}
+	}
+	for j := s.Start; j < len(text) && !isSpace(text[j]); j++ {
+		if text[j] == '#' {
+			return true
+		}
+	}
+	return false
+}
+
+func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
 
 // claim is what the screen says about one short name: the owners its full references give it,
 // and whether a reference cut at a seam gave it one that cannot be read.
@@ -513,7 +600,7 @@ func scanTickets(text string, teams map[string]string) []Span {
 		for k < len(text) && isDigit(text[k]) {
 			k++
 		}
-		if k == j+1 || text[j+1] == '0' || (k < len(text) && (isWordByte(text[k]) || text[k] == '-' || text[k] == '#')) {
+		if k == j+1 || text[j+1] == '0' || (k < len(text) && (isWordByte(text[k]) || text[k] == '-')) {
 			i = k - 1
 			continue
 		}

@@ -76,70 +76,108 @@ func linkTargets(rows []string) (plain []byte, urls []string) {
 	return plain, urls
 }
 
+// wrapSeeds are texts with references a wrap can cut, owners included.
+var wrapSeeds = []string{
+	"merge example-org/widgets#43 and widgets#7 before #12 lands",
+	"ab/widgets#1 fork-org/widgets#2 widgets#3",
+	"example-org/ab#51 ab#4 b#3 AB-12, (#5)",
+	"ab-b/b#12 b#1\nwidgets#3 ab#2",
+	"example-org/widgets#43 then widgets#3",
+	"ab/b#12 b#3 ab/ab#4 ab#5",
+}
+
 // FuzzLinkPaneRowsWrapLinksSubset checks that a pane wrapped at any width links nothing the same
 // text unwrapped does not, and links every byte it does link to the same address.
 //
-// A pane wraps by character at its width and may trim the spaces a row ends in. Lines are kept
-// apart by a blank row in both renderings, so the only difference between them is the wrap.
-// The alphabet is ASCII, one cell a byte, which is what lets the test cut rows by bytes.
+// The wrap is by character, as a pane wraps at its own width or a program wraps an option at
+// a width narrower than the pane's, and may trim the spaces a row ends in. Lines are kept apart
+// by a blank row in both renderings, so the only difference between them is the wrap. The
+// alphabet is ASCII, one cell a byte, which is what lets the test cut rows by bytes.
 func FuzzLinkPaneRowsWrapLinksSubset(f *testing.F) {
-	for _, s := range []string{
-		"merge example-org/widgets#43 and widgets#7 before #12 lands",
-		"ab/widgets#1 fork-org/widgets#2 widgets#3",
-		"example-org/ab#51 ab#4 b#3 AB-12, (#5)",
-		"ab-b/b#12 b#1\nwidgets#3 ab#2",
-	} {
+	for _, s := range wrapSeeds {
 		f.Add([]byte(s), uint8(9), uint64(0xffffffff), false)
 		f.Add([]byte(s), uint8(14), uint64(0x5555555), true)
 	}
 	f.Fuzz(func(t *testing.T, raw []byte, w uint8, seed uint64, trim bool) {
-		width := 4 + int(w)%40
 		if len(raw) > 400 {
 			raw = raw[:400]
 		}
-		ctx := fuzzLinkContext(seed)
-		lines := fuzzPaneLines(raw)
-
-		var whole, wrapped []string
-		// at[k] is where wrapped row k's bytes start in whole's printable text.
-		var at []int
-		offset := 0
-		for n, line := range lines {
-			if n > 0 {
-				whole = append(whole, "")
-				wrapped = append(wrapped, "")
-				at = append(at, offset)
-			}
-			whole = append(whole, line)
-			for lo := 0; lo < len(line) || lo == 0; lo += width {
-				row := line[lo:min(lo+width, len(line))]
-				if trim {
-					row = strings.TrimRight(row, " ")
-				}
-				wrapped = append(wrapped, row)
-				at = append(at, offset+lo)
-				if len(line) == 0 {
-					break
-				}
-			}
-			offset += len(line)
+		width := 4 + int(w)%40
+		pane := width
+		if w >= 128 {
+			pane = 200
 		}
-
-		_, wholeURLs := linkTargets(linkPaneRows(whole, 4096, ctx))
-		out := linkPaneRows(wrapped, width, ctx)
-		for k, row := range out {
-			_, urls := linkTargets([]string{row})
-			for j, url := range urls {
-				if url == "" {
-					continue
-				}
-				if want := wholeURLs[at[k]+j]; want != url {
-					t.Fatalf("width %d: row %d %q links byte %d to %q; unwrapped it links to %q\nwhole %q\nwrapped %q",
-						width, k, wrapped[k], j, url, want, whole, wrapped)
-				}
-			}
-		}
+		checkWrapSubset(t, fuzzPaneLines(raw), width, pane, fuzzLinkContext(seed), trim)
 	})
+}
+
+// The fuzzer is unlikely to land a cut exactly where an owner and its name part, so the seeds
+// are also tried at every width against the contexts that disagree about them.
+func TestLinkPaneRowsWrapLinksSubsetAtEveryWidth(t *testing.T) {
+	contexts := []worklink.Context{
+		{},
+		{Repo: "example-org/widgets", Names: map[string]string{"widgets": "fork-org/widgets", "ab": "ab/ab", "b": "fork-org/b"}},
+		{Names: map[string]string{"widgets": "example-org/widgets", "b": "ab/b"}},
+		{Known: map[string][]string{"widgets": {"fork-org/widgets"}, "ab": {"example-org/ab", "ab/ab"}, "b": {"ab-b/b"}}},
+		{Known: map[string][]string{"widgets": {"example-org/widgets"}, "b": {"fork-org/b"}},
+			Tickets: map[string]string{"AB": "https://tracker.example/issue/"}},
+	}
+	for _, text := range wrapSeeds {
+		lines := strings.Split(text, "\n")
+		for _, ctx := range contexts {
+			for width := 4; width <= 48; width++ {
+				for _, pane := range []int{width, 200} {
+					checkWrapSubset(t, lines, width, pane, ctx, false)
+					checkWrapSubset(t, lines, width, pane, ctx, true)
+				}
+			}
+		}
+	}
+}
+
+// checkWrapSubset wraps lines by character at width, draws them in a pane pane columns wide,
+// and fails t if the wrapped rows link a byte the unwrapped lines do not link to the same
+// address. lines are ASCII without escapes.
+func checkWrapSubset(t *testing.T, lines []string, width, pane int, ctx worklink.Context, trim bool) {
+	t.Helper()
+	var whole, wrapped []string
+	// at[k] is where wrapped row k's bytes start in whole's printable text.
+	var at []int
+	offset := 0
+	for n, line := range lines {
+		if n > 0 {
+			whole = append(whole, "")
+			wrapped = append(wrapped, "")
+			at = append(at, offset)
+		}
+		whole = append(whole, line)
+		for lo := 0; lo < len(line) || lo == 0; lo += width {
+			row := line[lo:min(lo+width, len(line))]
+			if trim {
+				row = strings.TrimRight(row, " ")
+			}
+			wrapped = append(wrapped, row)
+			at = append(at, offset+lo)
+			if len(line) == 0 {
+				break
+			}
+		}
+		offset += len(line)
+	}
+
+	_, wholeURLs := linkTargets(linkPaneRows(whole, 4096, ctx))
+	for k, row := range linkPaneRows(wrapped, pane, ctx) {
+		_, urls := linkTargets([]string{row})
+		for j, url := range urls {
+			if url == "" {
+				continue
+			}
+			if want := wholeURLs[at[k]+j]; want != url {
+				t.Fatalf("width %d in %d: row %d %q links byte %d to %q; unwrapped it links to %q\nwhole %q\nwrapped %q",
+					width, pane, k, wrapped[k], j, url, want, whole, wrapped)
+			}
+		}
+	}
 }
 
 // stripOSC8 removes every OSC 8 sequence from s, terminated by ST or BEL, or running to the end.

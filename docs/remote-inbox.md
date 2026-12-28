@@ -106,6 +106,7 @@ on the first message. Fields:
 | `{{.Received}}` | when it arrived, `2006-01-02 15:04 MST` |
 | `{{.Name}}` | the placeholder name the router starts under, `inbox-<source>` |
 | `{{.AskRename}}` | whether the board is configured to ask sessions to name themselves |
+| `{{.Fence}}` | a random token, new for each message; frame the message with it so text inside cannot pass as the brief |
 
 ### Router names
 

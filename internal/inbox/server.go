@@ -2,8 +2,10 @@ package inbox
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +53,10 @@ type BriefData struct {
 	Name string
 	// AskRename lets a brief include naming instructions when the board asks.
 	AskRename bool
+	// Fence is a random token, new for each message, that shows where the
+	// message starts and ends. A sender cannot know it, so text in the
+	// message cannot close the message early and pose as the brief.
+	Fence string
 }
 
 // Spawn is one router session to start under a placeholder name.
@@ -308,6 +314,11 @@ func (s *Server) authenticate(header string) (identity, bool) {
 func (s *Server) render(data BriefData) (string, error) {
 	var out strings.Builder
 	data.AskRename = s.askRename
+	fence := make([]byte, 8)
+	if _, err := rand.Read(fence); err != nil {
+		return "", err
+	}
+	data.Fence = hex.EncodeToString(fence)
 	if err := s.brief.Execute(&out, data); err != nil {
 		return "", err
 	}

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/placement"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
@@ -602,5 +604,40 @@ func TestPlacementReadingWordsEachWorker(t *testing.T) {
 	}
 	if got := read.workers(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("workers() = %q, want %q", got, want)
+	}
+}
+
+// A child a worker started on the CLI's own login carries the worker's
+// note into create_session's text and structured warning; a worker that
+// sends none, as an older one does, leaves both out.
+func TestCreateSessionOnAWorkerReportsItsFallbackWarning(t *testing.T) {
+	const warning = "account CAROL3 is unavailable: its secret version is disabled; launched on the CLI's own login"
+	worker := newFakeWorker(t)
+	for _, want := range []string{warning, ""} {
+		// One reply answers both the load probe and the launch.
+		reply := `{"id":"beef1234","name":"probe","status":"starting","running":true,` +
+			`"directory":"/srv/checkout","tools":["claude"],"live_agents":0,"steering":true`
+		if want != "" {
+			reply += `,"warning":"` + want + `"`
+		}
+		worker.answer(t, reply+"}", "")
+		remote := &fakeRemoteCommands{fakeSessionCommands: &fakeSessionCommands{}, plan: sessioncmd.RemoteSpawn{Tool: "claude"}}
+		session := connectServer(t, newServer(worker.configDir, "abc123", "test", &fakeTerminalCommands{}, remote))
+		result := callTool(t, session, "create_session", map[string]any{"name": "probe", "tool": "claude", "prompt": "go", "host": "worker"})
+		text := result.Content[0].(*mcp.TextContent).Text
+		structured, ok := result.StructuredContent.(map[string]any)
+		if result.IsError || !ok || structured["id"] != "beef1234" || structured["placed"] != "worker" {
+			t.Fatalf("create_session on the worker = %q, %#v", text, result.StructuredContent)
+		}
+		got, has := structured["warning"]
+		if want == "" {
+			if has || strings.Contains(text, "own login") {
+				t.Fatalf("a worker that sent no warning reported %q / %q", got, text)
+			}
+			continue
+		}
+		if got != want || !strings.Contains(text, "("+want+")") {
+			t.Fatalf("warning = %v, text = %q; want %q in both", got, text, want)
+		}
 	}
 }

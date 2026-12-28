@@ -822,7 +822,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 				return nil, createdSession{}, fmt.Errorf("call cancelled, but session %s had already started on worker %s; "+
 					"kill it from Remote sessions if it is not wanted", created.ID, created.Host)
 			case err == nil:
-				placed := createdSession{SpawnResult: sessioncmd.SpawnResult{Session: created}, Placed: remote.name, PlacedBecause: because}
+				placed := createdSession{SpawnResult: sessioncmd.SpawnResult{Session: created, Warning: created.AccountNote}, Placed: remote.name, PlacedBecause: because}
 				note = ""
 				if because != "" {
 					note = " (" + because + ")"

@@ -32,6 +32,10 @@ type HostSession struct {
 	CreatedAt    time.Time `json:"created_at,omitzero"`
 	LastStatusAt time.Time `json:"last_status_at,omitzero"`
 	OperatorAt   time.Time `json:"operator_at,omitzero"`
+	// Warning is a launch's Session.AccountNote, such as a fallback to the
+	// CLI's own login. Only LaunchHost's reply sets it, never a snapshot,
+	// and an older worker sends none.
+	Warning string `json:"warning,omitempty"`
 }
 
 // HostSnapshot is the worker's response to a remote refresh.
@@ -255,7 +259,7 @@ func (s *Sessions) LaunchHost(request HostLaunchRequest) (HostSession, error) {
 	if err != nil {
 		return HostSession{}, err
 	}
-	return HostSession{ID: created.ID, Name: created.Name, Status: created.Status, Running: created.Running}, nil
+	return HostSession{ID: created.ID, Name: created.Name, Status: created.Status, Running: created.Running, Warning: created.AccountNote}, nil
 }
 
 // maxRemoteParentName bounds the controller session's name, which this

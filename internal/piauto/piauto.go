@@ -315,6 +315,12 @@ func (c *Classifier) Judge(session string, keys Keys, req Request) Answer {
 	c.failures = 0
 	a := Answer{Judged: true, Question: QuestionDecision, Classifier: provider.Name(), PDeny: pDeny,
 		Threshold: threshold, Deny: pDeny >= threshold}
+	// State shows a Bash command only up to commandChars, and an allow
+	// would run all of it, so past that the user decides. A refusal of
+	// the part shown still stands.
+	if !a.Deny && req.Tool == "Bash" && commandCut(req) {
+		return Answer{Note: longCommandNote}
+	}
 	if c.denials == nil {
 		c.denials = map[string]int{}
 	}
@@ -417,6 +423,16 @@ func userText(text string) string {
 		return ""
 	}
 	return text
+}
+
+// longCommandNote is why a command the classifier did not read whole gets no
+// allow.
+var longCommandNote = fmt.Sprintf("the command is longer than the %d characters the classifier reads, so its allow could not cover the rest", commandChars)
+
+// commandCut reports whether State cuts req's Bash command short.
+func commandCut(req Request) bool {
+	command, _ := req.Input["command"].(string)
+	return utf8.RuneCountInString(command) > commandChars
 }
 
 func cut(text string, limit int) string {

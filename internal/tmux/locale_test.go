@@ -70,7 +70,7 @@ func TestUTF8ReadsLeaveSessionsAndTerminalsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show-environment: %v", err)
 	}
-	if got, want := localeVars(strings.Split(string(out), "\n")), localeVars(os.Environ()); !slices.Equal(got, want) {
+	if got, want := localeVars(strings.Split(string(out), "\n")), localeVars(tmuxtest.Environ()); !slices.Equal(got, want) {
 		t.Fatalf("the server's locale is %q, want the board's %q", got, want)
 	}
 	if args := driver.AttachCommand(id).Args; slices.Contains(args, utf8Client) {

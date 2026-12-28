@@ -227,6 +227,9 @@ type Store struct {
 	// briefIntent is set once pr_briefs has its intent column; see
 	// hasBriefIntent.
 	briefIntent atomic.Bool
+	// repoCatalog is set once the repo_catalog tables are seen; see
+	// hasRepoCatalog.
+	repoCatalog atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.

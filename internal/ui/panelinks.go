@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/usestring/gate-inbox/extension/textfmt"
 	"github.com/usestring/gate-inbox/internal/worklink"
@@ -84,22 +85,37 @@ func linkPaneRows(rows []string, width int, ctx worklink.Context) []string {
 		return lo, ends[i]
 	}
 
+	shapes := make([]rowShape, len(rows))
+	for i := range rows {
+		lo, hi := rowText(i)
+		shapes[i] = shapeOf(t.plain[lo:hi])
+	}
+	measureRuns(shapes)
+
 	// joined is the rows as lines, with a row the pane wrapped run into the next. starts[i] is
-	// where row i begins in it.
+	// where row i begins in it. A break the program may have made inside a word is a seam.
 	joined := make([]byte, 0, total+len(rows))
 	starts := make([]int, len(rows))
+	var seams []worklink.Seam
 	for i := range rows {
 		lo, hi := rowText(i)
 		if i > 0 {
 			prevLo, prevHi := rowText(i - 1)
-			if !runsOn(t.plain[prevLo:prevHi], t.plain[lo:hi], width) {
+			upper, lower := t.plain[prevLo:prevHi], t.plain[lo:hi]
+			if !runsOn(upper, lower, width) {
+				if mayBreakWord(upper, lower, shapes[i-1], shapes[i]) {
+					seams = append(seams, worklink.Seam{
+						End:   starts[i-1] + shapes[i-1].trail,
+						Start: len(joined) + 1 + shapes[i].lead,
+					})
+				}
 				joined = append(joined, '\n')
 			}
 		}
 		starts[i] = len(joined)
 		joined = append(joined, t.plain[lo:hi]...)
 	}
-	spans := worklink.Find(string(joined), ctx)
+	spans := worklink.FindAcross(string(joined), ctx, seams)
 	if len(spans) == 0 {
 		return rows
 	}
@@ -168,6 +184,113 @@ func runsOn(prev, next []byte, width int) bool {
 		return false
 	}
 	return textfmt.Width(string(prev)) >= width
+}
+
+// rowShape is where a row's own text sits once indent, borders and bullets are set aside: lead
+// and trail are its first and past-last byte in the row's plain text, col the column it starts
+// at and end the column it stops at.
+//
+// edge is the furthest any row reaches in the unbroken run of non-blank rows around it, which is
+// the least the program's wrap width can be. runEdge and ragged describe the narrower run of
+// rows that also start at its column, a paragraph of one element: how far that run reaches, and
+// whether rows inside it stop short, which only a program that wraps by word does.
+type rowShape struct {
+	lead, trail, col, end int
+	edge, runEdge         int
+	ragged                bool
+}
+
+func (r rowShape) blank() bool { return r.lead >= r.trail }
+
+// shapeOf measures one row. Spaces and anything outside ASCII at either end are frame rather
+// than text: a dialog's border, a bullet, a selection marker. A column is a rune, which holds for
+// the frames and the references this is for.
+func shapeOf(plain []byte) rowShape {
+	lead := 0
+	for lead < len(plain) && (plain[lead] == ' ' || plain[lead] == '\t' || plain[lead] >= 0x80) {
+		lead++
+	}
+	trail := len(plain)
+	for trail > lead && (plain[trail-1] == ' ' || plain[trail-1] == '\t' || plain[trail-1] >= 0x80) {
+		trail--
+	}
+	col := utf8.RuneCount(plain[:lead])
+	return rowShape{lead: lead, trail: trail, col: col, end: col + utf8.RuneCount(plain[lead:trail])}
+}
+
+// measureRuns sets each row's edge, runEdge and ragged from the rows around it.
+func measureRuns(shapes []rowShape) {
+	for i := 0; i < len(shapes); {
+		if shapes[i].blank() {
+			i++
+			continue
+		}
+		j, edge := i, 0
+		for j < len(shapes) && !shapes[j].blank() {
+			edge = max(edge, shapes[j].end)
+			j++
+		}
+		for k := i; k < j; {
+			l, runEdge := k, 0
+			for l < j && shapes[l].col == shapes[k].col {
+				runEdge = max(runEdge, shapes[l].end)
+				l++
+			}
+			// Two rows short by two columns or more: a character wrapper stops short only where an
+			// element ends, or by the one column of a space it dropped at a break.
+			short := 0
+			for m := k; m < l-1; m++ {
+				if shapes[m].end <= runEdge-2 {
+					short++
+				}
+			}
+			ragged := short >= 2
+			for m := k; m < l; m++ {
+				shapes[m].edge, shapes[m].runEdge, shapes[m].ragged = edge, runEdge, ragged
+			}
+			k = l
+		}
+		i = j
+	}
+}
+
+// mayBreakWord is whether the program that drew upper and lower could have broken one word
+// between them, so that a reference touching the break may be half of a longer one.
+//
+// Measured on Claude Code: a question, a message and the echoed prompt wrap by word, and break
+// only a word longer than the wrap width -- at that width, or after a '-' or '/' short of it. An
+// option's label and description wrap by character at their width, splitting any word, and can
+// stop one column short where they drop a space. Either way the upper row reaches the right edge
+// within a column, or a word wrapper stopped it after a '-' or '/'. A
+// break that passes that test is still certainly between words when its rows are one paragraph
+// that wraps by word and the two pieces together would have fitted on one line.
+func mayBreakWord(upper, lower []byte, up, low rowShape) bool {
+	if up.blank() || low.blank() {
+		return false
+	}
+	tail := 0
+	for up.trail-tail > up.lead && isWordPiece(upper[up.trail-tail-1]) {
+		tail++
+	}
+	head := 0
+	for low.lead+head < low.trail && isWordPiece(lower[low.lead+head]) {
+		head++
+	}
+	if tail == 0 || head == 0 {
+		return false
+	}
+	last := upper[up.trail-1]
+	if up.end < up.edge-1 && last != '-' && last != '/' {
+		return false
+	}
+	fits := tail+head <= up.runEdge-up.col
+	return !(low.col == up.col && up.ragged && fits)
+}
+
+// isWordPiece is a byte that can sit inside a reference, which is what a broken word matters for.
+func isWordPiece(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+		c == '_' || c == '-' || c == '.' || c == '/' || c == '#'
 }
 
 // read appends one captured row's printable bytes, dropping the escape sequences between them.

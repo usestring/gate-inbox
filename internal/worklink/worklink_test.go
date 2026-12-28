@@ -152,3 +152,20 @@ func TestTicketBase(t *testing.T) {
 		t.Fatal("only https addresses are trusted")
 	}
 }
+
+func TestFindAcrossDropsReferencesAtASeamAndLearnsNothingFromThem(t *testing.T) {
+	text := "example-organization-x\ny/widgets#43, then widgets#7 and widgets#51\n98"
+	upper := len("example-organization-x")
+	seams := []Seam{
+		{End: upper, Start: upper + 1},
+		{End: len(text) - 3, Start: len(text) - 2},
+	}
+	if got := FindAcross(text, Context{}, seams); len(got) != 0 {
+		t.Fatalf("got %+v, want nothing: the cut halves place nothing and teach nothing", got)
+	}
+	ctx := Context{Names: map[string]string{"widgets": "example-org/widgets"}}
+	got := FindAcross(text, ctx, seams)
+	if len(got) != 1 || text[got[0].Start:got[0].End] != "widgets#7" {
+		t.Fatalf("got %+v, want only widgets#7", got)
+	}
+}

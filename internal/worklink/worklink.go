@@ -9,6 +9,7 @@
 package worklink
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -43,14 +44,39 @@ func issueURL(repo string, number string) string {
 // A full "owner/repo#12" is linked as written. Every one also teaches the rest of the text who
 // owns repo, so "repo#13" further on links to the same owner -- unless the text names two owners
 // for it, or the session's own names disagree, in which case the short form stays plain.
-func Find(text string, ctx Context) []Span {
+func Find(text string, ctx Context) []Span { return FindAcross(text, ctx, nil) }
+
+// Seam is a line break in text that may have fallen inside a word: End is where the upper line's
+// text stops and Start where the lower line's resumes. A terminal program that wraps its own
+// output breaks a word longer than its width at that width, so the text on either side of such a
+// break can be the two halves of one reference rather than two of their own.
+type Seam struct{ End, Start int }
+
+// FindAcross is Find for text whose lines a program wrapped. A reference that ends at a seam's
+// End or starts at its Start may be cut short -- "#51" of "#5198", or "g/widgets#43" of
+// "example-org/widgets#43" -- so it is neither linked nor taken as evidence of who owns a name.
+func FindAcross(text string, ctx Context, seams []Seam) []Span {
+	cut := func(start, end int) bool {
+		for _, s := range seams {
+			if end == s.End || start == s.Start {
+				return true
+			}
+		}
+		return false
+	}
 	var refs []ref
 	if strings.IndexByte(text, '#') >= 0 {
 		refs = scanRefs(text)
+		if len(seams) > 0 {
+			refs = slices.DeleteFunc(refs, func(r ref) bool { return cut(r.start, r.end) })
+		}
 	}
 	var tickets []Span
 	if len(ctx.Tickets) > 0 {
 		tickets = scanTickets(text, ctx.Tickets)
+		if len(seams) > 0 {
+			tickets = slices.DeleteFunc(tickets, func(s Span) bool { return cut(s.Start, s.End) })
+		}
 	}
 	if len(refs) == 0 {
 		return tickets

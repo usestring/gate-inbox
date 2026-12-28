@@ -117,7 +117,7 @@ Work references in a session's screen are links too, in the preview and in a foc
 - `#12` links to the session's own repository, and stays plain at a superproject root, where it could mean any submodule.
 - A ticket key such as `ABC-12` links only when the board has already looked up a ticket of that team and so knows where the team's tickets live.
 
-Colours such as `#fff`, a `#` inside an address or path, and text the agent already drew as a link of its own are left alone, and a reference the pane wrapped across two rows links both halves. Linking costs no cells, so nothing on the row moves. A session you attach to with tmux directly draws its own screen, which the board does not touch: Claude Code shows a question's text and labels as written, so a reference there stays plain.
+Colours such as `#fff`, a `#` inside an address or path, and text the agent already drew as a link of its own are left alone, and a reference the pane wrapped at its full width links both halves. Where the agent broke a long word itself, which Claude Code does at its own width and, in an option's label or description, anywhere, the pieces either side of the break stay plain rather than link as references of their own. Linking costs no cells, so nothing on the row moves. A session you attach to with tmux directly draws its own screen, which the board does not touch: Claude Code shows a question's text and labels as written, so a reference there stays plain.
 
 ## Walking the queue
 

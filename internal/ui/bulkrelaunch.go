@@ -233,11 +233,17 @@ func (m *Model) joinBulk(req bulkRequest) {
 }
 
 // add queues sessions for kind, leaving out any the run already holds, and
-// says how many it added.
+// says how many it added. A restore that reaches a row archived since it was
+// queued takes the row's place over, since only its snapshot says to bring
+// the row back out of the archive.
 func (r *bulkRun) add(kind bulkKind, sessions []store.Session) int {
 	added := 0
 	for _, sess := range sessions {
-		if r.position(sess.ID) > 0 {
+		if i := r.position(sess.ID); i > 0 {
+			if queued := &r.queue[i-1]; kind == bulkRestore && sess.Archived && !queued.sess.Archived {
+				*queued = bulkItem{sess: sess, kind: kind}
+				r.mixed = r.mixed || kind != r.kind
+			}
 			continue
 		}
 		r.queue = append(r.queue, bulkItem{sess: sess, kind: kind})

@@ -69,6 +69,38 @@ func TestABulkRequestDuringARunJoinsIt(t *testing.T) {
 	}
 }
 
+// A row archived while it waits in a revive, then restored before its turn,
+// comes back and out of the archive rather than being passed over.
+func TestARestoreTakesOverARowArchivedWhileQueued(t *testing.T) {
+	m := buildModel(t)
+	sessions := deadRows(t, m, "", "one", "two", "three")
+	m.newPacer = func() *launchpace.Pacer { return openQueue(m.configDir()) }
+
+	cmd := m.startBulk(bulkRequest{kind: bulkRevive, sessions: sessions})
+	if m.bulk == nil || cmd == nil {
+		t.Fatalf("no run started; status %q", m.errBar.text)
+	}
+	if err := m.store.SetArchived(sessions[2].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := m.store.Get(sessions[2].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.startBulk(bulkRequest{kind: bulkRestore, sessions: []store.Session{archived}})
+	if m.bulk.total != 3 || len(m.bulk.queue) != 3 {
+		t.Fatalf("run holds %d of %d after the restore, want the row once", len(m.bulk.queue), m.bulk.total)
+	}
+
+	m.drainBulk(t, cmd)
+	if got := liveCount(m, sessions); got != 3 {
+		t.Fatalf("%d of 3 sessions came back; status %q", got, m.errBar.text)
+	}
+	if sess, err := m.store.Get(archived.ID); err != nil || sess.Archived {
+		t.Fatalf("the restored row is still archived (err %v)", err)
+	}
+}
+
 // One esc on the list says how to stop the run and leaves it going; a second
 // within the window stops it, and one that comes later only arms it again.
 func TestBulkRunTakesTwoEscsToStop(t *testing.T) {

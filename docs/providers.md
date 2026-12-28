@@ -156,8 +156,21 @@ a fork come back at it. A session nobody picked a level for (the form's row
 left on `default`, or a spawn from an agent or the command line) runs at
 `default_effort` on every launch, or at the CLI's own level without one. A
 level the CLI does not take gives way to `default_effort`, so a migration to
-another CLI keeps the level only where that CLI has it. Inside a session,
-Claude Code's `/effort` changes the level until the session is next launched.
+another CLI keeps the level only where that CLI has it.
+
+A level changed inside a session is kept the same way, as if it had been
+picked on the form. In Claude Code, `/effort <level>` is kept at once; the
+bare `/effort` picker and the effort slider in the bare `/model` picker are
+kept once the next turn starts at the new level, so a picker change made
+just before the session is stopped, with no turn after it, is not seen.
+`/effort auto` drops the kept level, and the session follows
+`default_effort` again. A skill's own level, a turn opened by a typed skill,
+a subagent's level and a level `CLAUDE_CODE_EFFORT_LEVEL` sets are never
+kept, and neither is a session that never changed its level: it keeps
+following `default_effort`. This works with `hold_effort = false` too. In
+Codex, a level changed with its `/model` picker is kept when the first turn
+at the new level ends; Plan mode's own level is not kept. Other CLIs keep a
+level changed inside the session only until it is next launched.
 
 The level is put after a launch's extra arguments and restart flags, so an
 `--effort` among them gives way to it. Set a session's level on the form, or

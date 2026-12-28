@@ -71,9 +71,10 @@ func normalizeConfirmAsk(chosen string) string {
 // hung on the tree. So that dialog always shows, whatever the setting says,
 // and never offers to stop asking.
 //
-// A revive is the exception to one-thing-only, because it ends nothing: v on
-// a dead session with dead children brings the set back, and the worst a
-// silent yes can do is start agents that were stopped. What does guard a
+// A revive is the exception to one-thing-only, because it ends nothing: the
+// revive key on a dead session with children brings back whatever of the set
+// is dead, and the worst a silent yes can do is start agents that were
+// stopped. What does guard a
 // revive is the y-only dialog shown when the set is past the relaunch
 // threshold -- a mass launch the operator must see -- so that one always
 // shows and never offers to stop asking.

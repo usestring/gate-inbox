@@ -73,7 +73,8 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 						// above, in this process, so this one is the newest.
 						_ = hooks.AppendHeldPrompt(manager.StatusFile(id))
 					}
-					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex), gate)
+					output = hooks.MergeHookOutputs(output, sessioncmd.RequestLaunchOverlap(ctx, configDir, id, event, search.ToolCodex), gate,
+						sessioncmd.LinkNameHook(configDir, id, event.Prompt))
 				}
 			}
 		}

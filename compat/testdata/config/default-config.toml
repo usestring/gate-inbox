@@ -60,8 +60,9 @@ poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# The board uses conversation titles for names. To let Gate Inbox ask
-# sessions to name themselves, enable this setting.
+# The board uses conversation titles for names, and asks a session to name
+# itself only when its user's prompt is just a link. true asks every session
+# at launch; false never asks.
 # [naming]
 # ask = true
 

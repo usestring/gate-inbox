@@ -633,7 +633,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "rename",
 		Description: "Rename this session to a 2-4 word kebab-case name for the broad feature it is about, not one subtask. " +
-			"Use when Gate Inbox's launch instructions request a name or when the user asks.",
+			"Use when Gate Inbox's launch instructions or a Gate Inbox note on a prompt request a name, or when the user asks.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args renameArgs) (*mcp.CallToolResult, any, error) {
 		return textResult(sessioncmd.Rename(configDir, callerOf(ctx), args.Name))
 	})

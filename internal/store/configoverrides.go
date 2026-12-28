@@ -150,10 +150,11 @@ var ErrConfigUnchanged = errors.New("the config is already like that")
 
 // ChangeConfig applies one change to the overrides atomically: edit gets
 // the overrides as they stand and returns them as they should be, the
-// result is checked with check (nil for none), and the difference is
-// written with one history entry under source. The whole runs in one write
-// transaction, so two changes made at once cannot lose either.
-func (s *Store) ChangeConfig(source string, edit func(config.Overrides) (config.Overrides, error), check func(config.Overrides) error) (ConfigChange, error) {
+// result is checked with check (nil for none), which is also given the
+// overrides as they stood so it can tell what the change touched, and the
+// difference is written with one history entry under source. The whole runs
+// in one write transaction, so two changes made at once cannot lose either.
+func (s *Store) ChangeConfig(source string, edit func(config.Overrides) (config.Overrides, error), check func(before, after config.Overrides) error) (ConfigChange, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ConfigChange{}, err
@@ -167,7 +168,7 @@ func (s *Store) ChangeConfig(source string, edit func(config.Overrides) (config.
 	return change, tx.Commit()
 }
 
-func changeConfig(tx *sql.Tx, source string, now time.Time, edit func(config.Overrides) (config.Overrides, error), check func(config.Overrides) error) (ConfigChange, error) {
+func changeConfig(tx *sql.Tx, source string, now time.Time, edit func(config.Overrides) (config.Overrides, error), check func(before, after config.Overrides) error) (ConfigChange, error) {
 	current, err := readOverrides(tx)
 	if err != nil {
 		return ConfigChange{}, err
@@ -207,7 +208,7 @@ func changeConfig(tx *sql.Tx, source string, now time.Time, edit func(config.Ove
 		return ConfigChange{}, ErrConfigUnchanged
 	}
 	if check != nil {
-		if err := check(after); err != nil {
+		if err := check(before, after); err != nil {
 			return ConfigChange{}, err
 		}
 	}
@@ -315,7 +316,7 @@ func (e *ConfigChangeConflict) Error() string {
 // RevertConfigChange puts every key change id touched back to the value it
 // had before, as a new change of its own, so the revert can be reverted in
 // turn. A key a later change has set since is a conflict unless force.
-func (s *Store) RevertConfigChange(id int64, force bool, check func(config.Overrides) error) (ConfigChange, error) {
+func (s *Store) RevertConfigChange(id int64, force bool, check func(before, after config.Overrides) error) (ConfigChange, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ConfigChange{}, err

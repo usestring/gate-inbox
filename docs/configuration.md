@@ -272,7 +272,7 @@ Every change to a setting goes through `gate-inbox config`, and is one entry in 
 | Command | What it does |
 | --- | --- |
 | `gate-inbox config get <key>` | The value the board uses for a setting, or for every setting under a table, and whether it is yours or a default. |
-| `gate-inbox config set <key> <value>` | Sets one setting. The key is its dotted `config.toml` name (`tools.claude.compact_window.high`); the value is TOML (`3`, `true`, `"text"`, `["a", "b"]`, `{high = 400000}`), and a bare word is a string. A value the board would refuse is refused, with the same reason. |
+| `gate-inbox config set <key> <value>` | Sets one setting. The key is its dotted `config.toml` name (`tools.claude.compact_window.high`); the value is TOML (`3`, `true`, `"text"`, `["a", "b"]`, `{high = 400000}`), and a bare word is a string. A value the board would refuse is refused, with the same reason, and so is a value in an `[extensions.<id>]` section that the extension itself would refuse. Taking a value out is never refused, so a bad one already stored can always be unset. |
 | `gate-inbox config unset <key>` | Drops your value, or every value under a table, so the setting follows the default again. |
 | `gate-inbox config list` | The settings you changed, with where each came from. |
 | `gate-inbox config edit` | Opens your settings as a `config.toml` in `$VISUAL` or `$EDITOR`, with the built-in defaults after them as comments, and applies what you save as one change once it checks. A file that does not check changes nothing and is kept for another try. |

@@ -162,6 +162,7 @@ func (m *Model) submitFork() (tea.Model, tea.Cmd) {
 			m.reportLaunchError(err)
 			return m, nil
 		}
+		warning = accounts.OnOwnLogin(warning, account)
 	}
 	agentID := ""
 	if strings.Contains(tool.ForkCommand, "{new_id}") {
@@ -266,7 +267,7 @@ func (m *Model) launchFork(source store.Session, tool config.Tool, managerID, ac
 	m.errBar.text = ""
 	switch {
 	case warning != "":
-		m.errBar.text = ownLoginFallback(warning)
+		m.errBar.text = warning
 	case target.note != "":
 		m.errBar.text = target.note
 	}

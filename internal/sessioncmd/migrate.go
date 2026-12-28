@@ -209,7 +209,7 @@ func (s *Sessions) migrate(runtime *runtime, sessionID string, source store.Sess
 	} else if provider == "" {
 		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID,
 			Warn: func(why string) { accountNote = why }})
-		accountNote = onOwnLogin(accountNote, account)
+		accountNote = accounts.OnOwnLogin(accountNote, account)
 	}
 	if err != nil {
 		return Session{}, err

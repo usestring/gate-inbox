@@ -223,18 +223,7 @@ func (s *Sessions) Accounts(tool string) (AccountList, error) {
 // to the CLI's own login (see accounts.Select).
 func (r *runtime) accountOr(named, toolName string, tool config.Tool, sessionID string, reason extension.LaunchReason) (account, note string, err error) {
 	account, err = accounts.Select(r.store, tool, named, accounts.Request{SessionID: sessionID, ToolName: toolName, Reason: reason, Warn: func(why string) { note = why }})
-	return account, onOwnLogin(note, account), err
-}
-
-// onOwnLogin is a launch's account warning, saying where the launch went
-// when that is the CLI's own login. Only the final account tells: an
-// overrider may have put the launch on an account after the warning fired,
-// and a redirect off a spent account names its own destination.
-func onOwnLogin(note, account string) string {
-	if note == "" || account != "" {
-		return note
-	}
-	return note + "; launched on the CLI's own login"
+	return account, accounts.OnOwnLogin(note, account), err
 }
 
 // SwitchAccount migrates a Claude context over its tier's account-switch

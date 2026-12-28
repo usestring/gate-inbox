@@ -103,6 +103,7 @@ func (r instantSpawnRun) do() spawnInstantDoneMsg {
 			msg.err = err
 			return msg
 		}
+		msg.warning = accounts.OnOwnLogin(msg.warning, account)
 	}
 	tool = r.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(r.toolName, tool, r.prompt, "", false, model, account)
@@ -200,7 +201,7 @@ func (m *Model) finishInstantSpawn(msg spawnInstantDoneMsg) (tea.Model, tea.Cmd)
 	note := ""
 	switch {
 	case msg.warning != "":
-		note = ownLoginFallback(msg.warning)
+		note = msg.warning
 	case msg.providerNote != "":
 		note = msg.providerNote
 	}

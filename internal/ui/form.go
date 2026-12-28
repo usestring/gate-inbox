@@ -1345,6 +1345,7 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 		if err != nil {
 			return "", err
 		}
+		warning = accounts.OnOwnLogin(warning, account)
 	}
 	tool = m.cfg.Naming.LaunchTool(tool)
 	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
@@ -1395,17 +1396,11 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	}
 	switch {
 	case warning != "":
-		m.errBar.text = ownLoginFallback(warning)
+		m.errBar.text = warning
 	case providerNote != "":
 		m.errBar.text = providerNote
 	}
 	return id, nil
-}
-
-// ownLoginFallback is the status line for a launch the account chooser
-// could not place because the accounts it picked are unavailable.
-func ownLoginFallback(why string) string {
-	return why + "; launched on the CLI's own login"
 }
 
 // dir is the directory the pane opens in. effort is the level picked for

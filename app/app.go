@@ -171,6 +171,7 @@ func Run(ctx context.Context, args []string, opts Options) error {
 		return err
 	}
 	accounts.UseChooser(chooserOf(registry))
+	cli.UseExtensionCheck(registry.CheckSection)
 	accounts.UseToolDeciders(toolDecidersOf(registry))
 	providers.UseChooser(providerChooserOf(registry))
 	providers.UseKeepers(providerKeepersOf(registry))

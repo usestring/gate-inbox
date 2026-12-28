@@ -44,7 +44,7 @@ func set(values map[string]any) func(config.Overrides) (config.Overrides, error)
 	}
 }
 
-func checked(o config.Overrides) error {
+func checked(_, o config.Overrides) error {
 	_, err := config.Check(o)
 	return err
 }

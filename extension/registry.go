@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -82,7 +83,7 @@ func (r *Registry) Configure(configDir string, sections map[string]map[string]an
 	report.known = slices.Clone(r.ids)
 	r.disabled = map[string]error{}
 	for i, ext := range r.extensions {
-		if err := configureOne(ext, configDir, r.ids[i], sections); err != nil {
+		if err := configureOne(ext, sectionConfig(configDir, r.ids[i], sections)); err != nil {
 			r.disabled[r.ids[i]] = err
 			report.Disabled = append(report.Disabled, DisabledExtension{ID: r.ids[i], Err: err})
 		}
@@ -93,17 +94,49 @@ func (r *Registry) Configure(configDir string, sections map[string]map[string]an
 
 // configureOne turns a panic into an error, for the same reason
 // registerOne does: one extension's bug must not take the others down.
-func configureOne(ext Extension, configDir, id string, sections map[string]map[string]any) (err error) {
+func configureOne(ext Extension, cfg Config) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("panicked while configuring: %v", recovered)
 		}
 	}()
+	return ext.Configure(cfg)
+}
+
+// sectionConfig is id's section of sections, with its data directory under
+// configDir when there is one.
+func sectionConfig(configDir, id string, sections map[string]map[string]any) Config {
 	cfg := NewConfig(sections[id])
 	if configDir != "" {
 		cfg = cfg.WithDataDir(DataDir(configDir, id))
 	}
-	return ext.Configure(cfg)
+	return cfg
+}
+
+// CheckSection is why the extension registered as id would refuse section,
+// or nil when it would take it or no extension here is id: a section
+// written for another build is that build's to judge.
+//
+// It asks the extension's own Configure, so a value is refused for exactly
+// the reason the board would disable the extension for it. Configure runs
+// against a scratch data directory, removed afterwards, so whatever it puts
+// there never reaches the extension's real state. It does leave the
+// extension configured with section, so it is for a process that has not
+// started the extension, such as the CLI's config commands; the next
+// capability asked of this registry configures every extension afresh from
+// the operator's config.
+func (r *Registry) CheckSection(id string, section map[string]any) error {
+	i := slices.Index(r.ids, id)
+	if i < 0 {
+		return nil
+	}
+	scratch, err := os.MkdirTemp("", "gate-inbox-check-"+id+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	r.configured = false
+	return configureOne(r.extensions[i], NewConfig(section).WithDataDir(scratch))
 }
 
 // Configured reports whether Configure has run.
@@ -370,7 +403,7 @@ func (r *Registry) configureOnly(found []int, configDir string, sections map[str
 	}
 	disabled := map[string]error{}
 	for _, i := range found {
-		if err := configureOne(r.extensions[i], configDir, r.ids[i], sections); err != nil {
+		if err := configureOne(r.extensions[i], sectionConfig(configDir, r.ids[i], sections)); err != nil {
 			disabled[r.ids[i]] = err
 		}
 	}

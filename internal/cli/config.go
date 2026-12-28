@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -72,9 +73,56 @@ func changeConfig(out io.Writer, configDir, source string, edit func(config.Over
 	return st.ChangeConfig(source, edit, checkConfig)
 }
 
-func checkConfig(o config.Overrides) error {
-	_, err := config.Check(o)
-	return err
+// extensionCheck is why the build's extension id would refuse section, nil
+// when it would take it; nil checks nothing. app.Run sets it from the
+// build's registry.
+var extensionCheck func(id string, section map[string]any) error
+
+// UseExtensionCheck makes the config commands refuse a change an extension
+// would refuse its section for.
+func UseExtensionCheck(check func(id string, section map[string]any) error) {
+	extensionCheck = check
+}
+
+// checkConfig refuses a change the board would refuse: a setting it cannot
+// read, or an extension section the extension would refuse, which would
+// otherwise be stored and quietly switch the extension off.
+//
+// Only a section the change adds to or alters is put to its extension. A
+// change that only takes values out is never refused for one, so unsetting
+// a bad value always works, and so does changing an unrelated setting while
+// a bad value stands.
+func checkConfig(before, after config.Overrides) error {
+	cfg, err := config.Check(after)
+	if err != nil || extensionCheck == nil {
+		return err
+	}
+	for _, id := range touchedExtensions(before, after) {
+		if err := extensionCheck(id, cfg.Extensions[id]); err != nil {
+			return fmt.Errorf("extensions.%s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// touchedExtensions are the ids of the extension sections where after sets a
+// key before did not, or sets it to something else, in order.
+func touchedExtensions(before, after config.Overrides) []string {
+	var ids []string
+	for key, value := range after {
+		parts, err := config.SplitKey(key)
+		if err != nil || len(parts) < 2 || parts[0] != "extensions" {
+			continue
+		}
+		if old, had := before[key]; had && reflect.DeepEqual(old, value) {
+			continue
+		}
+		if !slices.Contains(ids, parts[1]) {
+			ids = append(ids, parts[1])
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // ConfigStatusReport is what `gate-inbox config status --json` prints.

@@ -446,6 +446,12 @@ type Tracker struct {
 	names map[string]namedRepos
 	// links is each session's link context; see LinkContext.
 	links map[string]*worklink.Context
+	// catalog is the repository catalog, nil without a store that keeps one or with GitHub
+	// off; known is the snapshot of it every link context carries. See catalog.go.
+	catalog *catalog
+	known   map[string][]string
+	// unknowns is, per session, what its text was last resolved against for unknownNames.
+	unknowns map[string]unknownScan
 }
 
 type namedRepos struct {
@@ -484,6 +490,7 @@ func (t *Tracker) WithSeen(store SeenStore) *Tracker {
 		t.seen[key] = at
 	}
 	t.mu.Unlock()
+	t.attachCatalog(store)
 	return t
 }
 
@@ -798,7 +805,9 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 	t.mu.Lock()
 	t.refs[session.ID] = refs
 	t.storeLinksLocked(session.ID, links)
+	stored := t.links[session.ID]
 	t.mu.Unlock()
+	t.wantRepoNames(t.unknownNames(session.ID, session.Text, stored))
 
 	if traced {
 		tracing.Record("worktracker.discover", started, time.Now(), nil,
@@ -946,15 +955,18 @@ func (t *Tracker) Refresh(sessions []Session) {
 	t.forget(sessions)
 	defer t.flushSeen()
 
+	// A source that asked to be left alone is not asked, whatever is due. Each is decided
+	// separately: a rate-limited GitHub must not also cost the board its ticket states.
+	askGitHub, askLinear := t.askable()
+	// Before due for the same reason as forget: the catalog's daily listing is not a reference
+	// falling due, and a quiet board still needs it.
+	t.syncCatalog(askGitHub)
+
 	due := t.due(sessions)
 	pass.due = len(due)
 	if len(due) == 0 {
 		return
 	}
-
-	// A source that asked to be left alone is not asked, whatever is due. Each is decided
-	// separately: a rate-limited GitHub must not also cost the board its ticket states.
-	askGitHub, askLinear := t.askable()
 
 	var (
 		prs       map[string]forge.PR
@@ -1163,6 +1175,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.links {
 		if !live[id] {
 			delete(t.links, id)
+		}
+	}
+	for id := range t.unknowns {
+		if !live[id] {
+			delete(t.unknowns, id)
 		}
 	}
 

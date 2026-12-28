@@ -376,6 +376,50 @@ CREATE INDEX token_events_at ON token_events (at)
    3 created_at                   INTEGER  notnull=1 default=NULL pk=0
   index sqlite_autoindex_replace_holds_1 unique=1 origin=pk partial=0 (fresh_id)
 
+=== table repo_catalog
+   0 host                         TEXT     notnull=1 default=NULL pk=1
+   1 viewer                       TEXT     notnull=1 default=NULL pk=2
+   2 repo_id                      INTEGER  notnull=1 default=NULL pk=3
+   3 owner                        TEXT     notnull=1 default=NULL pk=0
+   4 name                         TEXT     notnull=1 default=NULL pk=0
+   5 fork                         INTEGER  notnull=1 default=0 pk=0
+   6 parent_owner                 TEXT     notnull=1 default='' pk=0
+   7 parent_name                  TEXT     notnull=1 default='' pk=0
+   8 archived                     INTEGER  notnull=1 default=0 pk=0
+   9 confirmed                    INTEGER  notnull=1 default=0 pk=0
+  10 last_seen                    INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_repo_catalog_1 unique=1 origin=pk partial=0 (host, viewer, repo_id)
+
+=== table repo_catalog_names
+   0 host                         TEXT     notnull=1 default=NULL pk=1
+   1 viewer                       TEXT     notnull=1 default=NULL pk=2
+   2 repo_id                      INTEGER  notnull=1 default=NULL pk=3
+   3 owner                        TEXT     notnull=1 default=NULL pk=4
+   4 name                         TEXT     notnull=1 default=NULL pk=5
+   5 confirmed                    INTEGER  notnull=1 default=0 pk=0
+   6 last_seen                    INTEGER  notnull=1 default=NULL pk=0
+  index sqlite_autoindex_repo_catalog_names_1 unique=1 origin=pk partial=0 (host, viewer, repo_id, owner, name)
+
+=== table repo_catalog_refresh
+   0 host                         TEXT     notnull=1 default=NULL pk=1
+   1 viewer                       TEXT     notnull=1 default=NULL pk=2
+   2 complete_at                  INTEGER  notnull=1 default=0 pk=0
+   3 listed_at                    INTEGER  notnull=1 default=0 pk=0
+   4 next_at                      INTEGER  notnull=1 default=0 pk=0
+   5 early_at                     INTEGER  notnull=1 default=0 pk=0
+   6 lease_holder                 TEXT     notnull=1 default='' pk=0
+   7 lease_until                  INTEGER  notnull=1 default=0 pk=0
+   8 generation                   INTEGER  notnull=1 default=0 pk=0
+  index sqlite_autoindex_repo_catalog_refresh_1 unique=1 origin=pk partial=0 (host, viewer)
+
+=== table repo_catalog_wanted
+   0 host                         TEXT     notnull=1 default=NULL pk=1
+   1 viewer                       TEXT     notnull=1 default=NULL pk=2
+   2 name                         TEXT     notnull=1 default=NULL pk=3
+   3 asked_at                     INTEGER  notnull=1 default=NULL pk=0
+   4 missed_at                    INTEGER  notnull=1 default=0 pk=0
+  index sqlite_autoindex_repo_catalog_wanted_1 unique=1 origin=pk partial=0 (host, viewer, name)
+
 === table review_drafts
    0 id                           INTEGER  notnull=0 default=NULL pk=1
    1 repo                         TEXT     notnull=1 default=NULL pk=0

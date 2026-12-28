@@ -1,8 +1,10 @@
 package worktracker
 
 import (
+	"hash/maphash"
 	"maps"
 	"path"
+	"reflect"
 	"strings"
 
 	"github.com/usestring/gate-inbox/internal/worklink"
@@ -86,6 +88,7 @@ func (t *Tracker) storeLinksLocked(sessionID string, ctx worklink.Context) {
 	if len(ctx.Tickets) == 0 {
 		ctx.Tickets = nil
 	}
+	ctx.Known = t.known
 	if prior := t.links[sessionID]; prior != nil && sameLinks(*prior, ctx) {
 		return
 	}
@@ -95,6 +98,70 @@ func (t *Tracker) storeLinksLocked(sessionID string, ctx worklink.Context) {
 	t.links[sessionID] = &ctx
 }
 
+// sameLinks compares Known by identity: the tracker replaces its catalog snapshot whole and
+// never edits one in place, so the same map is the same catalog, and comparing four hundred
+// names on every discovery would buy nothing.
 func sameLinks(a, b worklink.Context) bool {
-	return a.Repo == b.Repo && maps.Equal(a.Names, b.Names) && maps.Equal(a.Tickets, b.Tickets)
+	return a.Repo == b.Repo && maps.Equal(a.Names, b.Names) && maps.Equal(a.Tickets, b.Tickets) &&
+		sameKnown(a.Known, b.Known)
+}
+
+func sameKnown(a, b map[string][]string) bool {
+	return reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
+}
+
+// publishKnown replaces the catalog snapshot every link context carries, giving each context a
+// new pointer so a caller memoising on it redraws.
+func (t *Tracker) publishKnown(known map[string][]string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if sameKnown(t.known, known) {
+		return
+	}
+	t.known = known
+	for id, prior := range t.links {
+		ctx := *prior
+		ctx.Known = known
+		t.links[id] = &ctx
+	}
+}
+
+// unknownScan is what a session's text was last resolved against.
+type unknownScan struct {
+	text uint64
+	size int
+	ctx  *worklink.Context
+}
+
+// unknownNames is the short names in a session's text that resolve as Unknown against its link
+// context: names neither the checkout, the screen nor the catalog holds. They go to the
+// catalog's early-refresh rule, which bounds what they can cost. Resolved again only when the
+// text or the context changes, and only while there is a catalog to tell.
+func (t *Tracker) unknownNames(id, text string, ctx *worklink.Context) []string {
+	t.mu.RLock()
+	hasCatalog := t.catalog != nil
+	kept, ok := t.unknowns[id]
+	t.mu.RUnlock()
+	if !hasCatalog || ctx == nil {
+		return nil
+	}
+	sum := maphash.String(scanSeed, text)
+	if ok && kept.text == sum && kept.size == len(text) && kept.ctx == ctx {
+		return nil
+	}
+	t.mu.Lock()
+	if t.unknowns == nil {
+		t.unknowns = map[string]unknownScan{}
+	}
+	t.unknowns[id] = unknownScan{text: sum, size: len(text), ctx: ctx}
+	t.mu.Unlock()
+
+	var names []string
+	for _, ref := range worklink.Resolve(text, *ctx, nil) {
+		if ref.Outcome != worklink.Unknown || ref.Repo == "" || strings.Contains(ref.Repo, "/") {
+			continue
+		}
+		names = append(names, ref.Repo)
+	}
+	return names
 }

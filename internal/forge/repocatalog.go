@@ -196,10 +196,11 @@ func (l *lister) ask(query string, vars map[string]string) (catalogPage, bool) {
 	if json.Unmarshal(body, &page) != nil {
 		if runErr != nil {
 			l.health = l.g.failed(ghReason(runErr), rateLimitedBy(runErr), nil)
+			l.partial("gh exited with an error and no response")
 		} else {
 			l.health = Health{Reason: "could not read gh's response"}
+			l.partial("gh's response could not be read")
 		}
-		l.partial("gh's response could not be read")
 		l.stopped = true
 		return page, false
 	}

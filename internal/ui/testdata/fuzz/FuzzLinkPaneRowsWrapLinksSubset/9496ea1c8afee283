@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("0'(A0")
+byte('ð')
+uint64(89478696)
+bool(true)

@@ -15,7 +15,7 @@ import (
 // board shows that pane, in the preview and in a focused session alike, from its own capture. So
 // the board can make each reference clickable on the way to the screen without the agent having
 // to write an address: it wraps the reference's own cells in an OSC 8 hyperlink, which costs no
-// width, so nothing on the row moves. worklink decides what a reference means and refuses the
+// width, so nothing on the row moves. worklink decides what a reference means and leaves plain the
 // ones it cannot place; this file only finds them across the rows and paints them.
 
 // paneLinkMemo is the last capture window linked, so a pane that has not changed since the
@@ -115,8 +115,8 @@ func linkPaneRows(rows []string, width int, ctx worklink.Context) []string {
 		starts[i] = len(joined)
 		joined = append(joined, t.plain[lo:hi]...)
 	}
-	spans := worklink.FindAcross(string(joined), ctx, seams)
-	if len(spans) == 0 {
+	refs := worklink.Resolve(string(joined), ctx, seams)
+	if len(refs) == 0 {
 		return rows
 	}
 
@@ -125,7 +125,11 @@ func linkPaneRows(rows []string, width int, ctx worklink.Context) []string {
 		url             string
 	}
 	var cuts []cut
-	for _, span := range spans {
+	for _, ref := range refs {
+		if ref.Outcome != worklink.Linked {
+			continue
+		}
+		span := ref.Span
 		first := len(cuts)
 		for i := range rows {
 			lo, hi := rowText(i)
@@ -319,7 +323,9 @@ func (t *paneLinkText) read(row string) {
 				j++
 			}
 			i = j + 1
-		case ']':
+		case ']', 'P', 'X', '^', '_':
+			// OSC, DCS, SOS, PM and APC are strings up to a terminator; nothing in one is on
+			// screen, and a link cut into one would end it early.
 			j := i + 2
 			end := len(row)
 			for j < len(row) {
@@ -334,13 +340,18 @@ func (t *paneLinkText) read(row string) {
 				j++
 			}
 			body := row[i+2 : min(j, len(row))]
-			if strings.HasPrefix(body, "8;") {
+			if row[i+1] == ']' && strings.HasPrefix(body, "8;") {
 				_, uri, _ := strings.Cut(body[2:], ";")
 				inLink = uri != ""
 			}
 			i = end
 		default:
-			i += 2
+			// Any intermediate bytes, then the final one: "ESC ( B" is one sequence.
+			j := i + 1
+			for j < len(row) && row[j] >= 0x20 && row[j] <= 0x2f {
+				j++
+			}
+			i = j + 1
 		}
 	}
 }

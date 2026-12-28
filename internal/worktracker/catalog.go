@@ -64,6 +64,8 @@ type catalog struct {
 	asked  map[string]time.Time
 
 	listing atomic.Bool
+	// health is what LinkStats reports of the catalog, replaced whole so a reader takes no lock.
+	health atomic.Pointer[CatalogHealth]
 	// done is closed when the listing goroutine finishes, for tests; nil when none ran.
 	done chan struct{}
 }
@@ -167,7 +169,12 @@ func (t *Tracker) syncCatalog(askGitHub bool) {
 		}
 		c.loaded, c.generation = true, state.Generation
 		t.publishKnown(known)
+		c.updateHealth(func(h *CatalogHealth) { h.Repos = countRepos(known) })
 	}
+	c.updateHealth(func(h *CatalogHealth) {
+		h.CompleteAt, h.ListedAt, h.NextAt = state.CompleteAt, state.ListedAt, state.NextAt
+		h.Partial = state.ListedAt.After(state.CompleteAt)
+	})
 
 	if !askGitHub || now.Before(state.NextAt) || now.Before(state.LeaseUntil) || c.listing.Load() {
 		return
@@ -196,6 +203,29 @@ func (c *catalog) setViewerLocked(t *Tracker, login string, now time.Time) {
 	c.viewer, c.loaded, c.generation = login, false, 0
 	clear(c.asked)
 	t.publishKnown(nil)
+	c.health.Store(&CatalogHealth{SignedIn: login != ""})
+}
+
+// updateHealth replaces the health LinkStats reads with a changed copy. Called with c.mu held,
+// so two changes never race to replace it.
+func (c *catalog) updateHealth(change func(*CatalogHealth)) {
+	var h CatalogHealth
+	if prior := c.health.Load(); prior != nil {
+		h = *prior
+	}
+	change(&h)
+	c.health.Store(&h)
+}
+
+// countRepos is how many repositories a Known snapshot places.
+func countRepos(known map[string][]string) int {
+	repos := map[string]bool{}
+	for _, owners := range known {
+		for _, full := range owners {
+			repos[strings.ToLower(full)] = true
+		}
+	}
+	return len(repos)
 }
 
 // dueNamesLocked is the wanted names not passed to the store within the last catalogAskEvery.
@@ -243,6 +273,9 @@ func (t *Tracker) runListing(c *catalog, viewer string, done chan struct{}) {
 			next = now.Add(catalogFailedBackoff)
 		}
 		logging.Warn("repository listing failed", "listing", listing.String())
+		c.mu.Lock()
+		c.updateHealth(func(h *CatalogHealth) { h.FailedAt = now })
+		c.mu.Unlock()
 		if err := c.store.ReleaseCatalogRefresh(c.host, viewer, c.holder, next); err != nil {
 			logging.Warn("could not release the repository listing", logging.Err(err))
 		}

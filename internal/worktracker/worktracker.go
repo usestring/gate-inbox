@@ -452,6 +452,8 @@ type Tracker struct {
 	known   map[string][]string
 	// unknowns is, per session, what its text was last resolved against for unknownNames.
 	unknowns map[string]unknownScan
+	// tally counts how the sessions' references resolved; see LinkStats.
+	tally linkTally
 }
 
 type namedRepos struct {
@@ -1180,6 +1182,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.unknowns {
 		if !live[id] {
 			delete(t.unknowns, id)
+		}
+	}
+	for id := range t.tally.live {
+		if !live[id] {
+			t.retireRefsLocked(id)
 		}
 	}
 

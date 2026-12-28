@@ -90,6 +90,49 @@ func (s Source) String() string {
 	return "source(" + strconv.Itoa(int(s)) + ")"
 }
 
+// Form is how a reference was written.
+type Form uint8
+
+const (
+	// FormFull: "owner/repo#12".
+	FormFull Form = iota
+	// FormShort: "repo#12".
+	FormShort
+	// FormBare: "#12".
+	FormBare
+	// FormTicket: "ABC-12".
+	FormTicket
+)
+
+var formNames = [...]string{"full", "short", "bare", "ticket"}
+
+func (f Form) String() string {
+	if int(f) < len(formNames) {
+		return formNames[f]
+	}
+	return "form(" + strconv.Itoa(int(f)) + ")"
+}
+
+// Form is how r was written in text, the text Resolve returned it from.
+func (r Reference) Form(text string) Form {
+	if r.Ticket != "" {
+		return FormTicket
+	}
+	written := ""
+	if 0 <= r.Start && r.Start <= r.End && r.End <= len(text) {
+		written = text[r.Start:r.End]
+	}
+	hash := strings.IndexByte(written, '#')
+	switch {
+	case hash == 0:
+		return FormBare
+	case hash > 0 && strings.IndexByte(written[:hash], '/') >= 0:
+		return FormFull
+	default:
+		return FormShort
+	}
+}
+
 // Reference is one reference found in a text and what became of it.
 type Reference struct {
 	Span // URL empty unless Outcome is Linked

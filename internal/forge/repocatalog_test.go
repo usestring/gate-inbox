@@ -230,6 +230,10 @@ func TestListReposWithoutGitHub(t *testing.T) {
 	if health.OK || listing.Complete || len(listing.Repos) != 0 {
 		t.Fatalf("health %+v, listing %v", health, listing)
 	}
+	// The log says gh failed, not that GitHub sent something unreadable.
+	if !strings.Contains(listing.String(), "gh exited with an error") {
+		t.Fatalf("listing %v", listing)
+	}
 }
 
 func TestSplitIncludedReadsHeaders(t *testing.T) {

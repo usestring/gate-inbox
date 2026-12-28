@@ -314,3 +314,19 @@ func TestResolveWordRunningIntoASeamIsBroken(t *testing.T) {
 		t.Fatalf("got %q, want only widgets#3, whose word ends before the seam", got)
 	}
 }
+
+func TestReferenceFormIsHowItWasWritten(t *testing.T) {
+	ctx := Context{Repo: "example-org/widgets", Names: map[string]string{"widgets": "example-org/widgets"},
+		Tickets: map[string]string{"ABC": "https://tickets.example/ABC-"}}
+	text := "example-org/widgets#1 widgets#2 #3 ABC-4 gizmos#5"
+	want := []Form{FormFull, FormShort, FormBare, FormTicket, FormShort}
+	refs := Resolve(text, ctx, nil)
+	if len(refs) != len(want) {
+		t.Fatalf("%d references, want %d: %+v", len(refs), len(want), refs)
+	}
+	for i, ref := range refs {
+		if got := ref.Form(text); got != want[i] {
+			t.Errorf("%q is %s, want %s", text[ref.Start:ref.End], got, want[i])
+		}
+	}
+}

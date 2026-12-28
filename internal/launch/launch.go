@@ -896,6 +896,11 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 	for key, value := range contributed {
 		env[key] = value
 	}
+	// The status line rides the session's settings file, not its
+	// environment, and a session never passes one on to the sessions it
+	// launches.
+	statusLine := strings.TrimSpace(contributed[extension.ClaudeStatusLineEnv])
+	delete(env, extension.ClaudeStatusLineEnv)
 	// A relocated board has to reach the worker too: anything the session
 	// runs that resolves the config dir falls back to the default when the
 	// variable is unset. Passed only when it is actually
@@ -1014,9 +1019,15 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if err := manager.SetSessionSkipConsent(id, skip && tool.SkipPermissionsFlag != ""); err != nil {
 			return "", nil, err
 		}
+		// Set, or taken out, at every launch: whether an extension gives one
+		// is decided afresh each time. A status line is no reason to hold up
+		// a launch.
+		if err := manager.SetSessionStatusLine(id, statusLine); err != nil {
+			logging.Warn("could not write the session's status line; launching without it", "session", id, logging.Err(err))
+		}
 	}
 	settingsPath := manager.LaunchSettingsPath(id)
-	if !write && id != "" && skip && tool.SkipPermissionsFlag != "" {
+	if !write && id != "" && (skip && tool.SkipPermissionsFlag != "" || statusLine != "") {
 		settingsPath = manager.SessionSettingsPath(id)
 	}
 	if id != "" {

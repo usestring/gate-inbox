@@ -79,8 +79,9 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	window := compactWindow(previous)
 	env, _ := previous["env"].(map[string]any)
 	consent := skipConsent(previous)
+	statusLine := previous[statusLineKey]
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
-	if len(grants) == 0 && window == 0 && len(env) == 0 && !consent {
+	if len(grants) == 0 && window == 0 && len(env) == 0 && !consent && statusLine == nil {
 		return path, removeIfExists(path)
 	}
 	settings, err := m.hookSettings()
@@ -93,6 +94,9 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	}
 	if consent {
 		settings[skipConsentKey] = true
+	}
+	if statusLine != nil {
+		settings[statusLineKey] = statusLine
 	}
 	if window > 0 {
 		settings[compactWindowKey] = window
@@ -204,6 +208,68 @@ func (m *Manager) SetSessionSkipConsent(id string, on bool) error {
 		return writeSettings(m.dir, path, settings)
 	}
 	delete(settings, skipConsentKey)
+	bare, err := m.carriesNothing(settings)
+	if err != nil {
+		return err
+	}
+	if bare {
+		return removeIfExists(path)
+	}
+	return writeSettings(m.dir, path, settings)
+}
+
+// statusLineKey is the Claude Code setting a status line travels as: an
+// object naming the command Claude Code runs to draw it. In the session's own
+// file it is that session's alone, and outranks the user's own statusLine.
+const statusLineKey = "statusLine"
+
+// SessionStatusLine is the status line command id's own settings file
+// carries, or "" when it has no file or the file sets none.
+func (m *Manager) SessionStatusLine(id string) (string, error) {
+	settings, err := m.readSessionSettings(id)
+	if settings == nil || err != nil {
+		return "", err
+	}
+	return statusLineCommand(settings), nil
+}
+
+func statusLineCommand(settings map[string]any) string {
+	line, _ := settings[statusLineKey].(map[string]any)
+	command, _ := line["command"].(string)
+	return command
+}
+
+// SetSessionStatusLine puts command into id's own settings file as its status
+// line, making the file when the session had none, or takes the status line
+// out when command is empty, removing a file left with no other overrides so
+// the session goes back to the shared one. Unchanged, it writes nothing.
+func (m *Manager) SetSessionStatusLine(id, command string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	path := m.SessionSettingsPath(id)
+	settings, err := m.readSessionSettings(id)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		if command == "" {
+			return nil
+		}
+		if settings, err = m.hookSettings(); err != nil {
+			return err
+		}
+		grant.Apply(settings, m.StandingGrants())
+	}
+	_, had := settings[statusLineKey]
+	if command == "" && !had || command != "" && statusLineCommand(settings) == command {
+		return nil
+	}
+	if command != "" {
+		settings[statusLineKey] = map[string]any{"type": "command", "command": command}
+		return writeSettings(m.dir, path, settings)
+	}
+	delete(settings, statusLineKey)
 	bare, err := m.carriesNothing(settings)
 	if err != nil {
 		return err

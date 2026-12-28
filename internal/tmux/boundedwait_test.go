@@ -128,6 +128,7 @@ func neverGreetsTmux(t *testing.T) (*Driver, string) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	script := strings.NewReplacer("CALLS", ShellQuote(calls)).Replace(`#!/bin/sh
+[ "$1" = -u ] && shift
 case "$*" in
 *list-sessions*)
 	echo ` + anchorSession + ` ;;

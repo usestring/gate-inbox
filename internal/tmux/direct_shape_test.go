@@ -69,13 +69,13 @@ func runRef(t *testing.T, d *Driver, full []string) tmuxRef {
 		tmuxtest.CheckArgs(t, "-S", socket)
 		env = append(env, "TMUX="+inPane, "TMUX_PANE="+os.Getenv("TMUX_PANE"))
 	}
-	split := exec.Command(d.bin, full...)
+	split := exec.Command(d.bin, append([]string{utf8Client}, full...)...)
 	split.Env = env
 	var out, errOut bytes.Buffer
 	split.Stdout, split.Stderr = &out, &errOut
 	ref := tmuxRef{exit: exitCode(t, split.Run())}
 	ref.stdout, ref.stderr = out.Bytes(), errOut.Bytes()
-	both := exec.Command(d.bin, full...)
+	both := exec.Command(d.bin, append([]string{utf8Client}, full...)...)
 	both.Env = env
 	combined, err := both.CombinedOutput()
 	if code := exitCode(t, err); code != ref.exit {
@@ -206,10 +206,9 @@ type shapeEnv struct {
 	set  []string
 }
 
-// shapeEnvs are the environments a read is compared under. The locale
-// decides whether tmux may send the client UTF-8, so it changes the bytes
-// display, list and capture print. Inside a pane TMUX makes the client UTF-8
-// whatever the locale, and TMUX_PANE, here pane, is what an untargeted
+// shapeEnvs are the environments a read is compared under. Both clients ask
+// for UTF-8 whatever the locale (utf8Client), so a C locale must print the
+// same bytes as a UTF-8 one. TMUX_PANE, here pane, is what an untargeted
 // command resolves against.
 func shapeEnvs(socketPath, pane string) []shapeEnv {
 	return []shapeEnv{

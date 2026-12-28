@@ -30,6 +30,7 @@ func stubTmux(t *testing.T, boundRootKeys ...string) (*Driver, func() [][]string
 		keyLines = append(keyLines, "bind-key -T root "+key+" \tdetach-client")
 	}
 	script := `#!/bin/sh
+[ "$1" = -u ] && shift
 { for a in "$@"; do printf '%s\036' "$a"; done; printf '\n'; } >> "` + log + `"
 case "$3" in
 list-keys) cat <<'KEYS'

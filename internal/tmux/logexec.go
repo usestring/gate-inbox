@@ -351,6 +351,23 @@ func (d *Driver) command(args ...string) *exec.Cmd {
 }
 
 func (d *Driver) commandContext(ctx context.Context, args ...string) *exec.Cmd {
+	return d.tmuxCommand(ctx, append([]string{utf8Client}, args...))
+}
+
+// utf8Client has tmux send this client UTF-8 whatever the locale. Without a
+// UTF-8 locale and outside tmux, tmux prints each tab and non-ASCII byte in a
+// read as "_", and the board splits its reads on tabs. It is a client flag,
+// so the environment a server or its panes start from is unchanged.
+const utf8Client = "-u"
+
+// terminalCommand is command for a client that draws on the operator's
+// terminal, which keeps tmux's own rule: forcing UTF-8 there would send it to
+// a terminal the locale says cannot show it.
+func (d *Driver) terminalCommand(args ...string) *exec.Cmd {
+	return d.tmuxCommand(context.Background(), args)
+}
+
+func (d *Driver) tmuxCommand(ctx context.Context, args []string) *exec.Cmd {
 	notePaneArgs(args)
 	cmd := exec.CommandContext(ctx, d.bin, args...)
 	cmd.Env = withoutBoardSecrets(os.Environ())

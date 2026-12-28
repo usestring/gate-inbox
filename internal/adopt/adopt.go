@@ -387,7 +387,9 @@ func Capture(socket, paneID string) (string, error) {
 func tmuxOutput(socket string, args ...string) ([]byte, error) {
 	start := time.Now()
 	tmuxguard.Enforce(tmuxArgs(socket, args...))
-	cmd := exec.Command("tmux", tmuxArgs(socket, args...)...)
+	// -u, as the driver's reads pass it: without a UTF-8 locale tmux prints
+	// each tab in the listing as "_", and the scan splits on tabs.
+	cmd := exec.Command("tmux", append([]string{"-u"}, tmuxArgs(socket, args...)...)...)
 	if err := tmuxguard.SocketDirErr(); err != nil {
 		cmd.Err = err
 	}

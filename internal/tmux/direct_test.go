@@ -473,7 +473,7 @@ func withEnv(base []string, kv ...string) []string {
 }
 
 func forkRun(bin, socket string, env, argv []string) (stdout, stderr []byte, exit int) {
-	cmd := exec.Command(bin, append([]string{"-L", socket}, argv...)...)
+	cmd := exec.Command(bin, append([]string{utf8Client, "-L", socket}, argv...)...)
 	cmd.Env = env
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

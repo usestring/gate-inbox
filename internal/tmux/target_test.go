@@ -787,7 +787,7 @@ func TestScanPanesNamesOnlyThePaneAServerAnsweredFor(t *testing.T) {
 func TestScanPanesFailsRatherThanCallAnUnreadableServerEmpty(t *testing.T) {
 	dir := t.TempDir()
 	stub := dir + "/tmux"
-	script := "#!/bin/sh\ncase \"$*\" in\n" +
+	script := "#!/bin/sh\n[ \"$1\" = -u ] && shift\ncase \"$*\" in\n" +
 		"  \"-L foreignsock list-panes\"*) echo 'tmux: server exited unexpectedly' >&2; exit 1;;\n" +
 		"esac\nexit 0\n"
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {

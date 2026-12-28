@@ -63,6 +63,14 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 			return nil
 		}
 		output := manager.DispatchCodex(args[1], payload, adopt.Capture, codexSteering)
+		if args[1] == "Stop" {
+			var event hooks.CodexPayload
+			if json.Unmarshal(payload, &event) == nil {
+				if id, adopted, ok := manager.CodexThreadRow(event.Thread); ok && !adopted {
+					sessioncmd.CodexEffortHook(configDir, id, event.Thread, event.TranscriptPath)
+				}
+			}
+		}
 		if args[1] == "UserPromptSubmit" {
 			var event hooks.CodexPayload
 			if json.Unmarshal(payload, &event) == nil {
@@ -168,6 +176,11 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 		}
 		if note := sessioncmd.SessionStartHook(configDir, sessionID); note != "" {
 			fmt.Fprintln(out, note)
+		}
+	case "effort-picked":
+		// The plugin's effort mod, after the session moved to another level.
+		if payload, err := io.ReadAll(io.LimitReader(in, 1<<16)); err == nil {
+			sessioncmd.EffortPickedHook(configDir, sessionID, payload)
 		}
 	case "ask-answered":
 		payload, err := io.ReadAll(io.LimitReader(in, 1<<20))

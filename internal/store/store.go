@@ -377,6 +377,17 @@ func (s *Store) SetAccount(id, account string) error {
 	return nil
 }
 
+// SetEffort records the reasoning level a session runs at from its next
+// launch, "" to have it follow the tool's default_effort again. The running
+// process is untouched: it is the level the session itself moved to.
+func (s *Store) SetEffort(id, effort string) error {
+	res, err := s.exec(s.db, `UPDATE sessions SET effort = ? WHERE id = ?`, effort, id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
 // SetLaunchTarget records the provider, account and model a session runs on
 // from its next launch, together, as moving it off a provider changes all
 // three. It clears FallbackFrom: the row now says where the session belongs.

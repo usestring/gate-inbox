@@ -117,10 +117,10 @@ func startsInRepo(asked, callerDir, repo string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// createdSession is create_session's result: the session, and where it was
-// placed and why.
+// createdSession is create_session's result: the session and its warning,
+// and where it was placed and why.
 type createdSession struct {
-	sessioncmd.Session
+	sessioncmd.SpawnResult
 	// Placed is "local" for this machine or the worker's name; FormatSession
 	// and Host name only a worker.
 	Placed string `json:"placed" jsonschema:"local for this machine, or the worker the session runs on"`

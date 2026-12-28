@@ -141,9 +141,14 @@ func delegate(manager, callerID string, args []string, tool string) (result sess
 	if err := runBounded(cmd, delegatedLaunchTimeout); err != nil {
 		return sessioncmd.Session{}, fmt.Errorf("%w: %s", err, firstLine(stderr.String()))
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	// A spawn's JSON carries the session's AccountNote as its warning; see
+	// sessioncmd.SpawnResult.
+	var decoded sessioncmd.SpawnResult
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
 		return sessioncmd.Session{}, fmt.Errorf("reading the delegated %s's result: %w", args[0], err)
 	}
+	result = decoded.Session
+	result.AccountNote = decoded.Warning
 	if result.ID == "" {
 		return sessioncmd.Session{}, fmt.Errorf("the delegated %s reported no session", args[0])
 	}

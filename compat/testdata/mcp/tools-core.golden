@@ -883,6 +883,10 @@
       "track_usage_as": {
         "description": "workload its CLI Proxy usage is tracked under; empty is untracked",
         "type": "string"
+      },
+      "warning": {
+        "description": "why the session runs somewhere other than asked, such as on the CLI's own login because no account it was given could be used",
+        "type": "string"
       }
     },
     "required": [

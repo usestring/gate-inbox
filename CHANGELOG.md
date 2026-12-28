@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.11.0](https://github.com/usestring/gate-inbox/compare/v1.10.0...v1.11.0) (2026-12-28)
+
+
+### Features
+
+* **ui:** offer "don't ask again" when reviving a dead session with children ([#1289](https://github.com/usestring/gate-inbox/issues/1289)) ([24f091a](https://github.com/usestring/gate-inbox/commit/24f091a901cce32ff7e2968f721f43d7e4a4ef10))
+
+
+### Bug Fixes
+
+* **inbox:** frame each remote-inbox message with a token its sender cannot know ([#1285](https://github.com/usestring/gate-inbox/issues/1285)) ([bf6f920](https://github.com/usestring/gate-inbox/commit/bf6f9201130dcd55f7592c721e090155a7e157fd))
+* **keyconfine:** probe bwrap with /bin/sh, instead of /bin/true ([#1261](https://github.com/usestring/gate-inbox/issues/1261)) ([0751967](https://github.com/usestring/gate-inbox/commit/075196700bce2ee23926aee4e1a985725a1aefb9))
+
 ## [1.10.0](https://github.com/usestring/gate-inbox/compare/v1.9.1...v1.10.0) (2026-12-27)
 
 

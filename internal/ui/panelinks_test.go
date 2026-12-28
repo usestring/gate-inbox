@@ -142,3 +142,22 @@ func BenchmarkLinkPaneRows(b *testing.B) {
 		linkPaneRows(rows, 140, ctx)
 	}
 }
+
+// A string escape hides what it holds until its terminator, and an escape with intermediate
+// bytes runs to its final byte, so neither's contents are text to link; cutting a link into one
+// would end it early and show what it hid.
+func TestLinkPaneRowsReadsEscapesWhole(t *testing.T) {
+	ctx := worklink.Context{Repo: "example-org/widgets"}
+	for _, tc := range []struct{ row, want string }{
+		{"\x1bX#1\x1b\\ #2", "#2"},
+		{"\x1bP#1\x1b\\ #2", "#2"},
+		{"\x1b_#1\x1b\\ #2", "#2"},
+		{"\x1b #1 #2", "#2"},
+		{"\x1b(B#3", "#3"},
+	} {
+		got := linksIn(linkPaneRows([]string{tc.row}, 80, ctx))
+		if len(got) != 1 || !strings.HasPrefix(got[0], tc.want+" -> ") {
+			t.Errorf("%q: got %q, want only %s", tc.row, got, tc.want)
+		}
+	}
+}

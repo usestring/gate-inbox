@@ -412,7 +412,7 @@ func launchRemote(configDir, callerID, prompt string, args createSessionArgs, sp
 	return sessioncmd.Session{
 		ID: launched.ID, Name: launched.Name, Tool: spawn.plan.Tool, Model: spawn.model, Provider: spawn.provider,
 		Directory: spawn.load.Directory, Host: spawn.name, Status: launched.Status, Running: launched.Running,
-		SpawnedBy: callerID,
+		SpawnedBy: callerID, AccountNote: launched.Warning,
 	}, false, nil
 }
 

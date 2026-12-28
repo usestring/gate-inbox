@@ -1,8 +1,10 @@
 package worktracker
 
 import (
+	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -64,8 +66,8 @@ func catalogTracker(t *testing.T, st *store.Store, f *listingForge, now *time.Ti
 }
 
 // settle runs a pass and waits for any listing it started.
-func settle(tr *Tracker) {
-	tr.Refresh(nil)
+func settle(tr *Tracker, sessions ...Session) {
+	tr.Refresh(sessions)
 	tr.mu.RLock()
 	c := tr.catalog
 	tr.mu.RUnlock()
@@ -225,5 +227,61 @@ func TestTrackerUnknownNamesBringOneListingForward(t *testing.T) {
 	}
 	if f.listings != 2 {
 		t.Fatalf("%d listings, want the daily one and one brought forward", f.listings)
+	}
+}
+
+// The catalog reaches every session's link context; the pointer holds while the catalog does
+// and moves when it changes.
+func TestLinkContextCarriesTheCatalog(t *testing.T) {
+	st := catalogStore(t)
+	now := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	f := &listingForge{login: "octo", listing: widgets()}
+	tr := catalogTracker(t, st, f, &now)
+	session := Session{ID: "s1", Text: "see widgets#12"}
+	tr.Discover(session)
+	settle(tr, session)
+	settle(tr, session)
+	ctx := tr.LinkContext("s1")
+	if ctx == nil || !reflect.DeepEqual(ctx.Known, map[string][]string{"widgets": {"acme/widgets"}}) {
+		t.Fatalf("context %+v", ctx)
+	}
+	tr.Discover(session)
+	settle(tr, session)
+	if tr.LinkContext("s1") != ctx {
+		t.Fatal("the context moved while nothing changed")
+	}
+
+	f.listing.Repos = append(f.listing.Repos, forge.ListedRepo{ID: 2, Owner: "other", Name: "widgets"})
+	now = now.Add(store.CatalogInterval)
+	settle(tr, session)
+	settle(tr, session)
+	moved := tr.LinkContext("s1")
+	if moved == ctx || !reflect.DeepEqual(moved.Known["widgets"], []string{"acme/widgets", "other/widgets"}) {
+		t.Fatalf("after the catalog changed: %+v", moved)
+	}
+	tr.Discover(session)
+	if tr.LinkContext("s1") != moved {
+		t.Fatal("rediscovery moved an unchanged context")
+	}
+}
+
+// Only names that resolve as Unknown go to the early-refresh rule: not a linked one, not an
+// ambiguous one, not a full owner/name.
+func TestOnlyUnknownNamesAreWanted(t *testing.T) {
+	st := catalogStore(t)
+	now := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	f := &listingForge{login: "octo", listing: forge.RepoListing{Complete: true, Repos: []forge.ListedRepo{
+		{ID: 1, Owner: "acme", Name: "widgets"},
+		{ID: 2, Owner: "acme", Name: "gizmos"}, {ID: 3, Owner: "other", Name: "gizmos"},
+	}}}
+	tr := catalogTracker(t, st, f, &now)
+	settle(tr)
+	settle(tr)
+	tr.Discover(Session{ID: "s1", Text: "widgets#1 gizmos#2 sprockets#3 acme/doohickeys#4 #5"})
+	tr.catalog.mu.Lock()
+	wanted := maps.Keys(tr.catalog.wanted)
+	tr.catalog.mu.Unlock()
+	if got := slices.Sorted(wanted); !slices.Equal(got, []string{"sprockets"}) {
+		t.Fatalf("wanted %v", got)
 	}
 }

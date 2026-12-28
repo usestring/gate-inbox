@@ -450,6 +450,8 @@ type Tracker struct {
 	// off; known is the snapshot of it every link context carries. See catalog.go.
 	catalog *catalog
 	known   map[string][]string
+	// unknowns is, per session, what its text was last resolved against for unknownNames.
+	unknowns map[string]unknownScan
 }
 
 type namedRepos struct {
@@ -803,7 +805,9 @@ func (t *Tracker) Discover(session Session) []workspec.Ref {
 	t.mu.Lock()
 	t.refs[session.ID] = refs
 	t.storeLinksLocked(session.ID, links)
+	stored := t.links[session.ID]
 	t.mu.Unlock()
+	t.wantRepoNames(t.unknownNames(session.ID, session.Text, stored))
 
 	if traced {
 		tracing.Record("worktracker.discover", started, time.Now(), nil,
@@ -1171,6 +1175,11 @@ func (t *Tracker) forget(sessions []Session) {
 	for id := range t.links {
 		if !live[id] {
 			delete(t.links, id)
+		}
+	}
+	for id := range t.unknowns {
+		if !live[id] {
+			delete(t.unknowns, id)
 		}
 	}
 

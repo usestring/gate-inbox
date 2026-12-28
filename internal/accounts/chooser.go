@@ -120,6 +120,17 @@ func Select(st *store.Store, tool config.Tool, named string, req Request) (strin
 	return selectAccount(st, tool, named, req, false)
 }
 
+// OnOwnLogin is a launch's account warning, saying where the launch went
+// when that is the CLI's own login. Only the final account tells: an
+// overrider may have put the launch on an account after the warning fired,
+// and a redirect off a spent account names its own destination.
+func OnOwnLogin(note, account string) string {
+	if note == "" || account != "" {
+		return note
+	}
+	return note + "; launched on the CLI's own login"
+}
+
 // Preview is the account Select would give now, without the chooser
 // committing to anything.
 func Preview(st *store.Store, tool config.Tool, named string, req Request) (string, error) {

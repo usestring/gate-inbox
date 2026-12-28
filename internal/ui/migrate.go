@@ -360,6 +360,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 		account = *m.migrate.account
 	} else if provider == "" {
 		account, err = accounts.Route(tool, accounts.Request{SessionID: id, ToolName: toolName, Reason: extension.LaunchMigrate, From: source.ID, Warn: func(why string) { warning = why }})
+		warning = accounts.OnOwnLogin(warning, account)
 	}
 	if err != nil {
 		m.reportLaunchError(err)
@@ -398,7 +399,7 @@ func (m *Model) submitMigrate() (tea.Model, tea.Cmd) {
 	m.errBar.text = ""
 	switch {
 	case warning != "":
-		m.errBar.text = ownLoginFallback(warning)
+		m.errBar.text = warning
 	case providerNote != "":
 		m.errBar.text = providerNote
 	}

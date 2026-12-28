@@ -81,6 +81,41 @@ func TestKillLeavesAWindowSomebodyElseOpened(t *testing.T) {
 	}
 }
 
+// A revived session killed again while the first kill's leftover still runs
+// needs a leftover of its own. tmux refuses to rename onto a name in use, so a
+// hibernate after a kill failed with "duplicate session".
+func TestKillAgainWhileTheLastLeftoverRuns(t *testing.T) {
+	driver := requireTmux(t)
+	id := createManaged(t, driver, "killtwice", "cat")
+	t.Cleanup(func() { tmuxOn(driver.socket, "kill-session", "-t", "="+leftoverName(id)+"-2").Run() })
+	first := strayWindow(t, driver, id)
+	if err := driver.Kill(id); err != nil {
+		t.Fatalf("first Kill: %v", err)
+	}
+	waitGone(t, driver, id)
+
+	if err := driver.Create(id, "/tmp", "cat", nil, 0, 0); err != nil {
+		t.Fatalf("Create again: %v", err)
+	}
+	own, err := driver.PaneID(id)
+	if err != nil {
+		t.Fatalf("PaneID: %v", err)
+	}
+	second := strayWindow(t, driver, id)
+	if err := driver.Kill(id); err != nil {
+		t.Fatalf("second Kill: %v", err)
+	}
+	waitGone(t, driver, id)
+	if paneAlive(t, driver, own) {
+		t.Fatalf("the second Kill left the session's own pane %s running", own)
+	}
+	for _, pane := range []string{first, second} {
+		if !paneAlive(t, driver, pane) {
+			t.Fatalf("Kill ended %s, a window the manager never started", pane)
+		}
+	}
+}
+
 // A session holding nothing but its own window still goes whole.
 func TestKillEndsASessionWithOnlyItsOwnWindow(t *testing.T) {
 	driver := requireTmux(t)

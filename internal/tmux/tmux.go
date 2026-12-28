@@ -1864,7 +1864,7 @@ func WindowNumber(window string) int {
 // for the home, and neither is a session revived under id in between.
 func (d *Driver) endOwnWindow(id, home, target, condition string) error {
 	name := "=" + sessionName(id)
-	rename := "rename-session -t " + name + " " + leftoverName(id)
+	rename := "rename-session -t " + name + " " + d.freeLeftoverName(id)
 	if home == "" {
 		_, err := d.run("if-shell", "-F", "-t", target, condition, rename)
 		return err
@@ -1882,6 +1882,23 @@ func (d *Driver) endOwnWindow(id, home, target, condition string) error {
 // gone and somebody else's are still running in it.
 func leftoverName(id string) string {
 	return "gi-left-" + id
+}
+
+// freeLeftoverName is leftoverName, numbered past any leftover an earlier
+// kill under the same id left running: tmux refuses to rename a session onto
+// a name in use.
+func (d *Driver) freeLeftoverName(id string) string {
+	taken := map[string]bool{}
+	if out, err := d.run("list-sessions", "-F", "#{session_name}"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			taken[strings.TrimSpace(line)] = true
+		}
+	}
+	name := leftoverName(id)
+	for n := 2; taken[name]; n++ {
+		name = leftoverName(id) + "-" + strconv.Itoa(n)
+	}
+	return name
 }
 
 // KillAdopted ends a pane the manager never started, the one operation Kill

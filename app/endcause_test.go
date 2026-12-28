@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/singleton"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
@@ -102,8 +103,14 @@ func TestBoardLogsWhatEndedIt(t *testing.T) {
 	env = append(env, "GATE_INBOX_LOG_FILE="+logFile, "GATE_INBOX_LOG_LEVEL=info", "NOOP_SCENARIO=quiet")
 	t.Cleanup(func() { killTestServer(t, envValue(env, "TMUX_TMPDIR"), socket) })
 	started := filepath.Join(home, "extensions", "noop", "started.txt")
-	pidOf := func(exited <-chan struct{}, out fmt.Stringer) int {
+	// started.txt is written while the board is still starting, before
+	// anything handles SIGTERM, so a signal sent then kills it without a
+	// shutdown line. The alternate screen is entered by Bubble Tea's first
+	// frame, which program.Run draws after end.start has subscribed to
+	// SIGTERM and after Run has started its own handler, which quits on it.
+	pidOf := func(exited <-chan struct{}, out *boardOutput) int {
 		var pid int
+		out.waitFor(t, ansi.SetModeAltScreenSaveCursor, exited)
 		line := waitForFile(t, started, "", exited, out)
 		if _, err := fmt.Sscan(line, &pid); err != nil {
 			t.Fatalf("started.txt = %q: %v", line, err)

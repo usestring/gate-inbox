@@ -8,8 +8,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
@@ -109,14 +111,14 @@ func TestBoardStartAbortsAHoldAKilledBoardLeft(t *testing.T) {
 
 // startFixtureBoard runs the fixture's board under script(1), for a
 // terminal, and returns it, a channel closed once it exits, and its output.
-func startFixtureBoard(t *testing.T, script, bin string, env []string) (*exec.Cmd, <-chan struct{}, *strings.Builder) {
+func startFixtureBoard(t *testing.T, script, bin string, env []string) (*exec.Cmd, <-chan struct{}, *boardOutput) {
 	t.Helper()
 	board := exec.Command(script, "-qec", bin, "/dev/null")
 	if runtime.GOOS != "linux" {
 		board = exec.Command(script, "-q", "/dev/null", bin)
 	}
 	board.Env = env
-	out := &strings.Builder{}
+	out := newBoardOutput()
 	board.Stdout, board.Stderr = out, out
 	if err := board.Start(); err != nil {
 		t.Fatal(err)
@@ -131,6 +133,58 @@ func startFixtureBoard(t *testing.T, script, bin string, env []string) (*exec.Cm
 		<-exited
 	})
 	return board, exited, out
+}
+
+// boardOutput is what a fixture board writes to its terminal. exec copies
+// into it on its own goroutine while the test reads it, so every access holds
+// the lock, and each write wakes whoever is waiting for text to appear.
+type boardOutput struct {
+	mu      sync.Mutex
+	buf     strings.Builder
+	written chan struct{}
+}
+
+func newBoardOutput() *boardOutput {
+	return &boardOutput{written: make(chan struct{})}
+}
+
+func (o *boardOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	close(o.written)
+	o.written = make(chan struct{})
+	return o.buf.Write(p)
+}
+
+func (o *boardOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
+// waitFor blocks until the board has written want, failing the test if the
+// board exits or 20 seconds pass first.
+func (o *boardOutput) waitFor(t *testing.T, want string, exited <-chan struct{}) {
+	t.Helper()
+	deadline := time.After(20 * time.Second)
+	for {
+		o.mu.Lock()
+		found, written := strings.Contains(o.buf.String(), want), o.written
+		o.mu.Unlock()
+		if found {
+			return
+		}
+		select {
+		case <-written:
+		case <-exited:
+			if strings.Contains(o.String(), want) {
+				return
+			}
+			t.Fatalf("the board exited before writing %q:\n%s", want, o)
+		case <-deadline:
+			t.Fatalf("the board has not written %q:\n%s", want, o)
+		}
+	}
 }
 
 func heldReplacements(t *testing.T, home string) []store.HeldReplacement {

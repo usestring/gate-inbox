@@ -274,5 +274,9 @@ func (m *Model) dumpState() string {
 		}
 		b.WriteByte('\n')
 	}
+	if m.work != nil {
+		fmt.Fprintf(&b, "\n== work references: counts only, no names, kept in this process\n")
+		b.WriteString(m.work.LinkStats().Format(now))
+	}
 	return b.String()
 }

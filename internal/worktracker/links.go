@@ -135,29 +135,36 @@ type unknownScan struct {
 
 // unknownNames is the short names in a session's text that resolve as Unknown against its link
 // context: names neither the checkout, the screen nor the catalog holds. They go to the
-// catalog's early-refresh rule, which bounds what they can cost. Resolved again only when the
-// text or the context changes, and only while there is a catalog to tell.
+// catalog's early-refresh rule, which bounds what they can cost. The same pass counts every
+// reference for LinkStats. Resolved again only when the text or the context changes, so a
+// session that is merely repainted costs a hash.
 func (t *Tracker) unknownNames(id, text string, ctx *worklink.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	sum := maphash.String(scanSeed, text)
 	t.mu.RLock()
 	hasCatalog := t.catalog != nil
 	kept, ok := t.unknowns[id]
 	t.mu.RUnlock()
-	if !hasCatalog || ctx == nil {
-		return nil
-	}
-	sum := maphash.String(scanSeed, text)
 	if ok && kept.text == sum && kept.size == len(text) && kept.ctx == ctx {
 		return nil
 	}
+	refs := worklink.Resolve(text, *ctx, nil)
+
 	t.mu.Lock()
 	if t.unknowns == nil {
 		t.unknowns = map[string]unknownScan{}
 	}
 	t.unknowns[id] = unknownScan{text: sum, size: len(text), ctx: ctx}
+	t.countRefsLocked(id, text, refs)
 	t.mu.Unlock()
 
+	if !hasCatalog {
+		return nil
+	}
 	var names []string
-	for _, ref := range worklink.Resolve(text, *ctx, nil) {
+	for _, ref := range refs {
 		if ref.Outcome != worklink.Unknown || ref.Repo == "" || strings.Contains(ref.Repo, "/") {
 			continue
 		}

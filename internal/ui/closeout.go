@@ -22,9 +22,7 @@ import (
 // rests, the complete tier still caught about one in a hundred sessions the
 // operator went on to answer, mostly with a follow-up question about a
 // finished result, so it only says the session looks complete. A nudged
-// session ends itself once nothing but an external dependency is left and
-// every finding outside its scope has an outcome; one that asks the user
-// about a finding waits on the user and is left alone.
+// session ends itself once nothing but an external dependency is left.
 const (
 	closeoutNeedsUserQuestion = "Is the agent waiting on the user right now: a question it asked, a decision or choice, an approval " +
 		"(including whether to merge, ship, deploy or send), information only the user has, or an action only the user can take? " +
@@ -40,20 +38,16 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
-	// closeoutPrompt tells the agent to finish the session's work, including
-	// requests added along the way, then to give each finding outside that
-	// scope an outcome, and to end the session itself with the nuke skill once
-	// only an external dependency is left and every finding has one.
+	// closeoutPrompt tells the agent to keep working, including on other
+	// valuable work it found along the way, until only an external dependency
+	// is left, then to end the session itself with the nuke skill.
 	closeoutPrompt = closeoutPromptPrefix + "Follow these priorities in order.\n\n" +
-		"1. Do the outstanding work from this session: the original objective and anything the user added along the way. " +
-		"Keep going while you can take any step toward it.\n" +
-		"2. Look back over the session for findings outside that scope: bugs, broken or flaky things, stale docs, risks, " +
-		"and follow-ups mentioned in passing. Fix the bugs, in their own PR if they are a separate concern. " +
-		"For each other finding, propose doing it now, saving it for later, or dropping it.\n" +
-		"3. The only reason to stop working is an external dependency: waiting for time to pass, or for an action by someone " +
+		"1. Do the outstanding work from this session. Keep going while you can take any step toward the original objective. " +
+		"If you found other work that would be valuable to complete while working through this session and then pick that up as well " +
+		"either within the current session or as a new one. Use your judgment.\n" +
+		"2. The only reason to stop is an external dependency: waiting for time to pass, or for an action by someone " +
 		"other than the person who started this session.\n" +
-		"4. Once the work is complete or all that is left waits on that external dependency, and every finding has an outcome, " +
-		"report those outcomes and end this session with the nuke skill."
+		"3. If no work is left, or all that is left waits on that external dependency, end this session with the nuke skill."
 )
 
 // closeoutAPIError matches a turn the API cut short. Such a rest reads as a

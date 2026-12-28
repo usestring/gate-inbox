@@ -244,6 +244,7 @@ func (m *Model) openSettings() {
 		archiveConfirm:       normalizeArchiveConfirm(m.archiveConfirm),
 		deleteConfirm:        normalizeConfirmAsk(m.deleteConfirm),
 		restartConfirm:       normalizeConfirmAsk(m.restartConfirm),
+		reviveConfirm:        normalizeConfirmAsk(m.reviveConfirm),
 		listSort:             normalizeListSort(m.listSort),
 		listConsistency:      normalizeListConsistency(m.listConsistency),
 		chrome:               normalizeChrome(m.chrome),
@@ -533,6 +534,9 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.queueSetting(restartConfirmSetting, normalizeConfirmAsk(m.settings.restartConfirm)); err != nil {
 		m.errBar.text = err.Error()
 	}
+	if err := m.queueSetting(reviveConfirmSetting, normalizeConfirmAsk(m.settings.reviveConfirm)); err != nil {
+		m.errBar.text = err.Error()
+	}
 	if err := m.queueSetting(listSortSetting, normalizeListSort(m.settings.listSort)); err != nil {
 		m.errBar.text = err.Error()
 	}
@@ -688,6 +692,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.archiveConfirm = normalizeArchiveConfirm(m.settings.archiveConfirm)
 	m.deleteConfirm = normalizeConfirmAsk(m.settings.deleteConfirm)
 	m.restartConfirm = normalizeConfirmAsk(m.settings.restartConfirm)
+	m.reviveConfirm = normalizeConfirmAsk(m.settings.reviveConfirm)
 	m.listSort = normalizeListSort(m.settings.listSort)
 	if m.listConsistency != normalizeListConsistency(m.settings.listConsistency) {
 		m.listPositions = nil
@@ -901,6 +906,8 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.deleteConfirm = cycleMode(confirmAskModes, normalizeConfirmAsk(m.settings.deleteConfirm), step)
 	case settingsFieldRestartConfirm:
 		m.settings.restartConfirm = cycleMode(confirmAskModes, normalizeConfirmAsk(m.settings.restartConfirm), step)
+	case settingsFieldReviveConfirm:
+		m.settings.reviveConfirm = cycleMode(confirmAskModes, normalizeConfirmAsk(m.settings.reviveConfirm), step)
 	case settingsFieldListSort:
 		index := 0
 		for i, mode := range listSortModes {

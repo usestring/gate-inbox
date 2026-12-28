@@ -974,11 +974,13 @@ type Model struct {
 	// undo is what the last archive filed away so U can put it back. See
 	// archiveundo.go.
 	archiveConfirm string
-	// deleteConfirm and restartConfirm are the same persisted answer for the
-	// other two destructive confirms: whether deleting an empty group, or
-	// restarting a session, asks first. See confirmask.go.
+	// deleteConfirm, restartConfirm and reviveConfirm are the same persisted
+	// answer for the other confirms: whether deleting an empty group,
+	// restarting a session, or reviving a dead one with its dead children
+	// asks first. See confirmask.go.
 	deleteConfirm  string
 	restartConfirm string
+	reviveConfirm  string
 	undo           archiveUndo
 	launchFix      launchFix
 	// install is the setup-dialog install still running in a shell tab,
@@ -1305,6 +1307,7 @@ type settingsState struct {
 	archiveConfirm       string
 	deleteConfirm        string
 	restartConfirm       string
+	reviveConfirm        string
 	listSort             string
 	listConsistency      string
 	chrome               string
@@ -1375,6 +1378,7 @@ const (
 	settingsFieldArchiveConfirm
 	settingsFieldDeleteConfirm
 	settingsFieldRestartConfirm
+	settingsFieldReviveConfirm
 	settingsFieldTool
 	settingsFieldAccountRouting
 	settingsFieldNewSessionAgent
@@ -1721,6 +1725,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		archiveConfirm:   storedArchiveConfirm(st),
 		deleteConfirm:    storedConfirmAsk(st, deleteConfirmSetting),
 		restartConfirm:   storedConfirmAsk(st, restartConfirmSetting),
+		reviveConfirm:    storedConfirmAsk(st, reviveConfirmSetting),
 		listSort:         storedListSort(st),
 		listConsistency:  storedListConsistency(st),
 		chrome:           storedChrome(st),

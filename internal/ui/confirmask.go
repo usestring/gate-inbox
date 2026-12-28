@@ -5,14 +5,16 @@ import "github.com/usestring/gate-inbox/internal/store"
 // Asking again before a destructive action is per action. Silencing the kill
 // dialog must not also silence the restart one, because the two cost
 // different things: a kill files an agent away and U brings it back, while a
-// restart leaves the conversation behind. So each action names its own
-// setting, and the dialog's "don't ask again" writes only that one.
+// restart leaves the conversation behind, and a revive ends nothing at all.
+// So each action names its own setting, and the dialog's "don't ask again"
+// writes only that one.
 const (
 	confirmAlways = "always"
 	confirmNever  = "never"
 
 	deleteConfirmSetting  = "delete_confirm"
 	restartConfirmSetting = "restart_confirm"
+	reviveConfirmSetting  = "revive_confirm"
 )
 
 // confirmAskModes is every confirm setting's cycle order.
@@ -28,6 +30,8 @@ func confirmAskSetting(action string) string {
 		return deleteConfirmSetting
 	case actionRestart:
 		return restartConfirmSetting
+	case actionRevive:
+		return reviveConfirmSetting
 	}
 	return ""
 }
@@ -66,6 +70,14 @@ func normalizeConfirmAsk(chosen string) string {
 // operator pointed at one window; the rest went along because of where they
 // hung on the tree. So that dialog always shows, whatever the setting says,
 // and never offers to stop asking.
+//
+// A revive is the exception to one-thing-only, because it ends nothing: the
+// revive key on a dead session with children brings back whatever of the set
+// is dead, and the worst a silent yes can do is start agents that were
+// stopped. What does guard a
+// revive is the y-only dialog shown when the set is past the relaunch
+// threshold -- a mass launch the operator must see -- so that one always
+// shows and never offers to stop asking.
 func (m *Model) confirmSilenceable() bool {
 	if m.confirm.ack != "" {
 		return false
@@ -75,6 +87,8 @@ func (m *Model) confirmSilenceable() bool {
 		return !m.confirm.isGroup && len(m.confirm.sessions) == 1
 	case actionRestart:
 		return !m.confirm.isGroup && len(m.confirm.sessions) == 1
+	case actionRevive:
+		return !m.confirm.isGroup && !m.confirm.onlyY
 	case actionDelete:
 		// Deleting an empty group is one row the operator picked out and
 		// nothing runs under it, so there is no agent to lose.
@@ -96,6 +110,8 @@ func (m *Model) skipsConfirm() bool {
 		return m.deleteConfirm == confirmNever
 	case actionRestart:
 		return m.restartConfirm == confirmNever
+	case actionRevive:
+		return m.reviveConfirm == confirmNever
 	}
 	return false
 }
@@ -119,6 +135,8 @@ func (m *Model) silenceConfirm() error {
 		m.deleteConfirm = confirmNever
 	case actionRestart:
 		m.restartConfirm = confirmNever
+	case actionRevive:
+		m.reviveConfirm = confirmNever
 	}
 	return nil
 }

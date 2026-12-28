@@ -205,6 +205,11 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 			onlyY: len(m.stillDead(set)) > m.cfg.Relaunch.ConfirmAboveOrDefault(),
 		}
 		m.mode = modeConfirmDelete
+		// "don't ask again" answers y here, through the same path; a
+		// y-only dialog is never skipped (see confirmSilenceable).
+		if m.skipsConfirm() {
+			return m.answerConfirm()
+		}
 		return m, nil
 	}
 	// The launch runs off the loop; landRelaunch says how it went.

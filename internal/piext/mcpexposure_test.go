@@ -30,7 +30,7 @@ console.log(JSON.stringify(servers));
 // registers.
 var exposureStubs = map[string]string{
 	"@earendil-works/pi-coding-agent/package.json": `{"type":"module","exports":"./index.js"}`,
-	"@earendil-works/pi-coding-agent/index.js":     `export const createBashToolDefinition = () => ({ parameters: { properties: {} } });`,
+	"@earendil-works/pi-coding-agent/index.js":     `export const createBashToolDefinition = () => ({ parameters: { properties: {}, toJsonSchema: () => ({ properties: {} }) } });`,
 	"typebox/package.json":                         `{"type":"module","exports":"./index.js"}`,
 	"typebox/index.js":                             `const any = new Proxy(function () {}, { get: () => any, apply: () => ({}) }); export const Type = any;`,
 }

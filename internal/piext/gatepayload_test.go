@@ -13,11 +13,13 @@ import (
 
 // gateHarness loads the extension with a pi that keeps its handlers, then
 // runs its tool_call handler once per answer in argv[3], with a dialog that
-// gives that answer, or none for null.
+// gives that answer, or none for null. With argv[4] "omp" the pi lacks
+// registerMcpServer, as omp's does.
 const gateHarness = `const { default: ext } = await import(process.argv[2]);
 const handlers = {};
 const pi = new Proxy({}, {
   get(_, key) {
+    if (key === "registerMcpServer" && process.argv[4] === "omp") return undefined;
     if (key === "on") return (name, fn) => { (handlers[name] ??= []).push(fn); };
     if (key === "getAllTools") return () => [];
     return () => {};
@@ -42,6 +44,41 @@ for (const choice of JSON.parse(process.argv[3])) {
 // The board sees how many messages the user has written with each call, and
 // the answer at each dialog, which the block log labels its blocks by.
 func TestTheGateSendsTheTurnAndTheAnswer(t *testing.T) {
+	asked, resolved, raw := runGateHarness(t, `["yes","no",null]`, "pi")
+	if len(asked) != 3 {
+		t.Fatalf("PreToolUse calls:\n%s", raw)
+	}
+	if p := asked[0]; p["user_turns"] != 2.0 || p["brief"] != "tidy the readme" || len(p["recent"].([]any)) != 2 || p["omp"] != nil {
+		t.Fatalf("PreToolUse payload = %v", p)
+	}
+	want := []map[string]string{
+		{"tool_use_id": "call_yes", "choice": "yes"},
+		{"tool_use_id": "call_no", "choice": "no"},
+		{"tool_use_id": "call_null", "choice": "cancel"},
+	}
+	if len(resolved) != len(want) {
+		t.Fatalf("permission-resolved calls:\n%s", raw)
+	}
+	for i := range want {
+		if resolved[i]["tool_use_id"] != want[i]["tool_use_id"] || resolved[i]["choice"] != want[i]["choice"] {
+			t.Errorf("permission-resolved %d = %v, want %v", i, resolved[i], want[i])
+		}
+	}
+}
+
+// Only an omp session's calls say they come from omp, which is what lets the
+// gate treat an xd:// path as a device rather than a file.
+func TestTheGateMarksOmpCalls(t *testing.T) {
+	asked, _, raw := runGateHarness(t, `["yes"]`, "omp")
+	if len(asked) != 1 || asked[0]["omp"] != true {
+		t.Fatalf("PreToolUse calls:\n%s", raw)
+	}
+}
+
+// runGateHarness runs gateHarness as host ("pi" or "omp") and returns the
+// PreToolUse payloads and permission-resolved answers the board received.
+func runGateHarness(t *testing.T, choices, host string) (asked []map[string]any, resolved []map[string]string, raw []byte) {
+	t.Helper()
 	node, dir, write := harnessDir(t)
 	write("harness.mjs", gateHarness)
 	calls := filepath.Join(dir, "calls.log")
@@ -51,7 +88,7 @@ func TestTheGateSendsTheTurnAndTheAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(node, filepath.Join(dir, "harness.mjs"), filepath.Join(dir, "extension.ts"), `["yes","no",null]`)
+	cmd := exec.Command(node, filepath.Join(dir, "harness.mjs"), filepath.Join(dir, "extension.ts"), choices, host)
 	cmd.Dir = dir
 	cmd.Env = append(tmuxtest.Environ(),
 		"GATE_INBOX_BIN="+filepath.Join(dir, "board"),
@@ -65,8 +102,6 @@ func TestTheGateSendsTheTurnAndTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var asked []map[string]any
-	var resolved []map[string]string
 	for line := range strings.Lines(string(raw)) {
 		verb, payload, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch verb {
@@ -84,23 +119,5 @@ func TestTheGateSendsTheTurnAndTheAnswer(t *testing.T) {
 			resolved = append(resolved, p)
 		}
 	}
-	if len(asked) != 3 {
-		t.Fatalf("PreToolUse calls:\n%s", raw)
-	}
-	if p := asked[0]; p["user_turns"] != 2.0 || p["brief"] != "tidy the readme" || len(p["recent"].([]any)) != 2 {
-		t.Fatalf("PreToolUse payload = %v", p)
-	}
-	want := []map[string]string{
-		{"tool_use_id": "call_yes", "choice": "yes"},
-		{"tool_use_id": "call_no", "choice": "no"},
-		{"tool_use_id": "call_null", "choice": "cancel"},
-	}
-	if len(resolved) != len(want) {
-		t.Fatalf("permission-resolved calls:\n%s", raw)
-	}
-	for i := range want {
-		if resolved[i]["tool_use_id"] != want[i]["tool_use_id"] || resolved[i]["choice"] != want[i]["choice"] {
-			t.Errorf("permission-resolved %d = %v, want %v", i, resolved[i], want[i])
-		}
-	}
+	return asked, resolved, raw
 }

@@ -237,10 +237,18 @@ func TestDecideReadOnlyFastPath(t *testing.T) {
 		{Request{ToolName: "codemode", ToolInput: map[string]any{"code": "x"}, Cwd: cwd}, Allow},
 		// omp reaches an MCP tool it mounts behind xd:// by reading its docs
 		// and writing its call, which comes back under the tool's own name.
-		{Request{ToolName: "read", ToolInput: map[string]any{"path": "xd://mcp__x_delete"}, Cwd: cwd}, Allow},
-		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__x_delete", "content": "{}"}, Cwd: cwd}, Allow},
+		{Request{ToolName: "read", ToolInput: map[string]any{"path": "xd://mcp__x_delete"}, Cwd: cwd, Omp: true}, Allow},
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__x_delete", "content": "{}"}, Cwd: cwd, Omp: true}, Allow},
 		// Any other device is omp's own, decided as the write it is.
-		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://report_issue", "content": "x"}, Cwd: cwd}, Ask},
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://report_issue", "content": "x"}, Cwd: cwd, Omp: true}, Ask},
+		// Only a bare device name is one: a path past it is a file path.
+		{Request{ToolName: "read", ToolInput: map[string]any{"path": "xd://mcp__x/../../../x"}, Cwd: cwd, Omp: true}, Ask},
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__x/y", "content": "x"}, Cwd: cwd, Omp: true}, Ask},
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__..", "content": "x"}, Cwd: cwd, Omp: true}, Ask},
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__", "content": "x"}, Cwd: cwd, Omp: true}, Ask},
+		// pi has no devices: the same path is a relative file path there.
+		{Request{ToolName: "write", ToolInput: map[string]any{"path": "xd://mcp__x_delete", "content": "{}"}, Cwd: cwd}, Ask},
+		{Request{ToolName: "read", ToolInput: map[string]any{"path": "xd://mcp__/../../../x"}, Cwd: cwd}, Ask},
 	} {
 		if d := Decide(env, c.req); d.Decision != c.want {
 			t.Errorf("%s %v: %+v, want %s", c.req.ToolName, c.req.ToolInput, d, c.want)

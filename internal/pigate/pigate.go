@@ -82,6 +82,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -119,6 +120,10 @@ type Request struct {
 	// Code name. Pi sends neither.
 	MCPServer string `json:"mcp_server,omitempty"`
 	MCPTool   string `json:"mcp_tool,omitempty"`
+	// Omp is a call from an omp session, which the extension tells by the
+	// API omp gives it and the model cannot set. Only omp has xd://
+	// devices; in pi such a path is a file path like any other.
+	Omp bool `json:"omp,omitempty"`
 	// Brief and Recent are the session's first and latest user messages,
 	// which auto mode shows the classifier.
 	Brief  string   `json:"brief,omitempty"`
@@ -224,17 +229,26 @@ func claudeMCPPart(s string) string {
 	}, s)
 }
 
-// ompDevice reports a read or write of an MCP tool's xd:// device, which is
-// how omp reaches a tool it mounts there rather than offering by name. The
-// read is the tool's docs; the write is its call, which reaches tool_call
-// again under the MCP tool's own name and is decided there.
+// ompDevice reports an omp session's read or write of an MCP tool's xd://
+// device, which is how omp reaches a tool it mounts there rather than
+// offering by name. The read is the tool's docs; the write is its call, which
+// reaches tool_call again under the MCP tool's own name and is decided there.
+// Only the bare device is one: anything past the tool's name is a file path
+// and is decided as one, and pi, which has no devices, gets no exemption.
 func ompDevice(req Request) bool {
-	if req.ToolName != "read" && req.ToolName != "write" {
+	if !req.Omp || req.ToolName != "read" && req.ToolName != "write" {
 		return false
 	}
 	path, _ := req.ToolInput["path"].(string)
-	return strings.HasPrefix(path, "xd://mcp__")
+	name, ok := strings.CutPrefix(path, "xd://")
+	return ok && ompDeviceName.MatchString(name)
 }
+
+// ompDeviceName is omp's name for an MCP tool, mcp__<server>_<tool> with
+// every character outside [a-z0-9_] made an underscore and the whole cut to
+// 64 characters. The pattern allows capitals and hyphens too, neither of
+// which is path syntax, and nothing that is.
+var ompDeviceName = regexp.MustCompile(`^mcp__[A-Za-z0-9_-]{1,59}$`)
 
 // mcpForm spells an MCP tool name, or a rule naming one, with its server's
 // hyphens as underscores. Pi registers a server's tools under that spelling

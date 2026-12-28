@@ -670,6 +670,8 @@ function registerToolGate(pi: ExtensionAPI) {
       // underscore, which the gate cannot split back; its registration
       // names both, and the gate decides the call under Claude Code's name.
       ...mcpOrigin(tool, event.toolName),
+      // Only omp has xd:// devices; the gate exempts one only for omp.
+      ...(onPi ? {} : { omp: true }),
       ...userMessages(ctx.sessionManager.getBranch()),
     });
     if (ctx.signal?.aborted) return { block: true, reason: "cancelled" };

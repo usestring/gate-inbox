@@ -3493,7 +3493,7 @@
 
 === rename
 {
-  "description": "Rename this session to a 2-4 word kebab-case name for the broad feature it is about, not one subtask. Use when Gate Inbox's launch instructions request a name or when the user asks.",
+  "description": "Rename this session to a 2-4 word kebab-case name for the broad feature it is about, not one subtask. Use when Gate Inbox's launch instructions or a Gate Inbox note on a prompt request a name, or when the user asks.",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

@@ -900,12 +900,21 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask opts into naming prompts. By default the board uses conversation
-	// titles without adding naming text to session prompts.
+	// Ask controls when an agent is asked to name its own session. Unset,
+	// the board names sessions from conversation titles and adds no naming
+	// text to session prompts, except that a session whose user's prompt is
+	// only a link is told once, beside that prompt, to name itself after the
+	// link's subject: its title can only name the site. False never asks.
+	// True asks every session at launch, and then the link note is not given.
 	Ask *bool `toml:"ask"`
 }
 
+// Asks reports whether every session is asked to name itself at launch.
 func (n Naming) Asks() bool { return n.Ask != nil && *n.Ask }
+
+// AsksAfterLink reports whether a session whose user's prompt is only a
+// link is asked to name itself once it has read the link.
+func (n Naming) AsksAfterLink() bool { return n.Ask == nil }
 
 func (n Naming) LaunchTool(tool Tool) Tool {
 	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
@@ -2095,8 +2104,9 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# The board uses conversation titles for names. To let Gate Inbox ask
-# sessions to name themselves, enable this setting.
+# The board uses conversation titles for names, and asks a session to name
+# itself only when its user's prompt is just a link. true asks every session
+# at launch; false never asks.
 # [naming]
 # ask = true
 

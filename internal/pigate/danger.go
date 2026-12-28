@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/grant"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -952,7 +953,7 @@ func orUnknown(s string) string {
 var currentBranch = func(dir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "symbolic-ref", "--quiet", "--short", "HEAD")
+	cmd := exec.CommandContext(ctx, "git", gitroot.Args("--no-replace-objects", "symbolic-ref", "--quiet", "--short", "HEAD")...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

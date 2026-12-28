@@ -52,7 +52,7 @@ func (d *Driver) run(dir string, args ...string) (output string, err error) {
 				tracing.Attr{Key: "git.subcommand", Value: subcommand})
 		}()
 	}
-	cmd := exec.Command(d.bin, append([]string{"-c", "core.quotepath=false"}, args...)...)
+	cmd := exec.Command(d.bin, gitroot.Args(append([]string{"-c", "core.quotepath=false"}, args...)...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimRight(string(out), "\n")

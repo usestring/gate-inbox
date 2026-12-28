@@ -79,7 +79,7 @@ func trustKeys(dir string) []string {
 		return keys
 	}
 	keys = append(keys, resolve(root))
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := exec.Command("git", gitroot.Args("-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir")...).Output()
 	if err != nil {
 		return keys
 	}

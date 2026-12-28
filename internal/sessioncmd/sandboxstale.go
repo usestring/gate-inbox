@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -319,7 +320,7 @@ func fillPlaceholder(path, content string) error {
 // dir, so the placeholder does not make that checkout look dirty, and reports
 // whether dir is in a checkout whose exclude file now lists it.
 func excludeUntracked(dir, name string) bool {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix", "--git-path", "info/exclude").Output()
+	out, err := exec.Command("git", gitroot.Args("-C", dir, "rev-parse", "--show-prefix", "--git-path", "info/exclude")...).Output()
 	if err != nil {
 		return false
 	}

@@ -496,10 +496,10 @@ func TestSessionEndPrunesWorktrees(t *testing.T) {
 	if !strings.Contains(cmd, "rm -f") {
 		t.Fatalf("session end command no longer removes the status file: %q", cmd)
 	}
-	if !strings.Contains(cmd, "git worktree prune") {
+	if !strings.Contains(cmd, "worktree prune") {
 		t.Fatalf("session end command does not prune worktrees: %q", cmd)
 	}
-	if !strings.Contains(cmd, "git submodule --quiet foreach --recursive") {
+	if !strings.Contains(cmd, "submodule --quiet foreach --recursive") {
 		t.Fatalf("session end command does not prune submodule worktrees: %q", cmd)
 	}
 	// Teardown must not fail on a repository that moved, and a session

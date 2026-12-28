@@ -53,6 +53,21 @@ func Toplevel(dir string, run Runner) (string, error) {
 	return run(dir, "rev-parse", "--show-toplevel")
 }
 
+// Args leads a git command Gate Inbox runs itself with SafeBare. Such a
+// command runs in a directory an agent or a repository chose, and without the
+// option git takes a directory holding a bare repository's files for a
+// repository and reads its config, which can name programs to run. A
+// checkout can carry those files like any others. With it, git uses only a
+// repository it reaches through a .git entry; worktrees and submodules,
+// which have one, work as before.
+func Args(args ...string) []string {
+	return append([]string{"-c", SafeBare}, args...)
+}
+
+// SafeBare is the option Args leads with, for a git command line spelled as
+// text.
+const SafeBare = "safe.bareRepository=explicit"
+
 // maxSubmoduleDepth bounds the walk out of nested submodules. Real repositories
 // rarely nest more than two deep; the rest is headroom, and the bound is what keeps a
 // surprising git answer from becoming a loop.
@@ -65,7 +80,7 @@ const gitTimeout = 10 * time.Second
 func execGit(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", Args(args...)...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

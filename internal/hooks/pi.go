@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/internal/status"
 )
 
@@ -254,7 +255,7 @@ func pruneWorktrees(cwd string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	git := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(ctx, "git", gitroot.Args(args...)...)
 		cmd.Dir = cwd
 		return cmd.Run()
 	}

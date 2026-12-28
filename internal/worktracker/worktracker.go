@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -295,7 +296,7 @@ func (*gitCommands) run(dir string, args ...string) (string, bool) {
 	if traced {
 		started = time.Now()
 	}
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", gitroot.Args(args...)...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if traced {

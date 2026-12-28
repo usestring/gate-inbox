@@ -611,7 +611,7 @@ func callerVouches(callerCwd, requested string) bool {
 // gitCommonDir is the repository's shared git directory for dir, which every
 // worktree of one repository names alike; empty outside git.
 func gitCommonDir(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := exec.Command("git", gitroot.Args("-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")...).Output()
 	if err != nil {
 		return ""
 	}

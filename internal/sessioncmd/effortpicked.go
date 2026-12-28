@@ -69,36 +69,44 @@ func EffortPickedHook(configDir, sessionID string, payload []byte) {
 }
 
 // The rollout is read backwards a chunk at a time until the baseline turn
-// shows, and no further than codexEffortScan from its end: a few turns run
+// shows, and no further than codexTurnScan from its end: a few turns run
 // past 4 MiB, and a turn longer than the limit shows no change.
 const (
-	codexEffortChunk = 1 << 20
-	codexEffortScan  = 64 << 20
+	codexTurnChunk = 1 << 20
+	codexTurnScan  = 64 << 20
 )
 
-// CodexEffortHook is EffortPickedHook for Codex, from its Stop hook. Codex
-// has no plugin to see its /model picker, but its rollout records the level
-// each turn ran at (turn_context's effort), so the current turn running at
-// another level than the last earlier turn that finished shows the session
-// moved, the way a Claude Code picker shows at the next turn. The rollout
-// must be the thread's own.
-func CodexEffortHook(configDir, sessionID, thread, rollout string) {
+// CodexTurnHook is EffortPickedHook and ModelPickedHook for Codex, from its
+// Stop hook. Codex has no plugin to see its /model picker, but its rollout
+// records the model and level each turn ran on (turn_context), so the
+// current turn running on another one than the last earlier turn that
+// finished shows the session moved, the way a Claude Code picker shows at
+// the next turn. The rollout must be the thread's own.
+func CodexTurnHook(configDir, sessionID, thread, rollout string) {
 	if thread == "" || !strings.HasSuffix(filepath.Base(rollout), thread+".jsonl") {
 		return
 	}
-	from, to := codexEffortMove(rollout)
-	if from == "" || from == to {
+	from, to, ok := codexTurnMove(rollout)
+	if !ok {
 		return
 	}
-	payload, err := json.Marshal(EffortPicked{Effort: to, Seen: true})
-	if err != nil {
-		return
+	if from.Effort != "" && to.Effort != "" && from.Effort != to.Effort {
+		if payload, err := json.Marshal(EffortPicked{Effort: to.Effort, Seen: true}); err == nil {
+			EffortPickedHook(configDir, sessionID, payload)
+		}
 	}
-	EffortPickedHook(configDir, sessionID, payload)
+	if from.Model != "" && to.Model != "" && from.Model != to.Model {
+		if payload, err := json.Marshal(ModelPicked{Model: to.Model, Seen: true}); err == nil {
+			ModelPickedHook(configDir, sessionID, payload)
+		}
+	}
 }
 
-// codexRecord is the part of a rollout line codexEffortMove reads: a
-// turn_context's level, or an event_msg that ends a turn.
+// codexRan is what a Codex turn ran on.
+type codexRan struct{ Effort, Model string }
+
+// codexRecord is the part of a rollout line codexTurnMove reads: a
+// turn_context's model and level, or an event_msg that ends a turn.
 type codexRecord struct {
 	Type    string `json:"type"`
 	Payload struct {
@@ -106,27 +114,28 @@ type codexRecord struct {
 		TurnID string `json:"turn_id"`
 		Root   string `json:"root_turn_id"`
 		Effort string `json:"effort"`
+		Model  string `json:"model"`
 		Mode   struct {
 			Mode string `json:"mode"`
 		} `json:"collaboration_mode"`
 	} `json:"payload"`
 }
 
-// codexEffortMove is the level of the rollout's last user turn (to) and of
-// the last earlier one that finished (from), "" when either is missing. A
-// turn is its turn_id, however many turn_context records Codex wrote for it.
-// Only a top-level turn in the default mode counts: a sub-turn
-// (root_turn_id another turn's) and Plan mode run at levels of their own. An
-// interrupted turn is no baseline, as its Stop never ran.
-func codexEffortMove(path string) (from, to string) {
+// codexTurnMove is what the rollout's last user turn ran on (to) and what
+// the last earlier one that finished ran on (from), ok when both are found.
+// A turn is its turn_id, however many turn_context records Codex wrote for
+// it. Only a top-level turn in the default mode counts: a sub-turn
+// (root_turn_id another turn's) and Plan mode run on models and levels of
+// their own. An interrupted turn is no baseline, as its Stop never ran.
+func codexTurnMove(path string) (from, to codexRan, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return from, to, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return "", ""
+		return from, to, false
 	}
 	finished := map[string]bool{}
 	current := ""
@@ -144,30 +153,30 @@ func codexEffortMove(path string) (from, to string) {
 		case rec.Type == "event_msg" && p.Type == "task_complete":
 			finished[p.TurnID] = true
 			return false
-		case rec.Type != "turn_context" || p.Effort == "":
+		case rec.Type != "turn_context" || p.Effort == "" && p.Model == "":
 			return false
 		case p.Root != "" && p.Root != p.TurnID:
 			return false
 		case p.Mode.Mode != "" && p.Mode.Mode != "default":
 			return false
 		}
-		if to == "" {
-			current, to = p.TurnID, p.Effort
+		if current == "" {
+			current, to = p.TurnID, codexRan{Effort: p.Effort, Model: p.Model}
 			return false
 		}
 		if p.TurnID != current && finished[p.TurnID] {
-			from = p.Effort
+			from = codexRan{Effort: p.Effort, Model: p.Model}
 			return true
 		}
 		return false
 	}
 	end := info.Size()
 	var carry []byte
-	for end > 0 && info.Size()-end < codexEffortScan {
-		start := max(end-codexEffortChunk, 0)
+	for end > 0 && info.Size()-end < codexTurnScan {
+		start := max(end-codexTurnChunk, 0)
 		buf := make([]byte, end-start, end-start+int64(len(carry)))
 		if _, err := f.ReadAt(buf, start); err != nil {
-			return "", ""
+			return from, to, false
 		}
 		lines := bytes.Split(append(buf, carry...), []byte("\n"))
 		carry = nil
@@ -177,10 +186,10 @@ func codexEffortMove(path string) (from, to string) {
 		}
 		for i := len(lines) - 1; i >= 0; i-- {
 			if visit(lines[i]) {
-				return from, to
+				return from, to, true
 			}
 		}
 		end = start
 	}
-	return "", ""
+	return from, to, false
 }

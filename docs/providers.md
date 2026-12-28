@@ -172,6 +172,20 @@ Codex, a level changed with its `/model` picker is kept when the first turn
 at the new level ends; Plan mode's own level is not kept. Other CLIs keep a
 level changed inside the session only until it is next launched.
 
+A model a session switches to inside itself is kept on it too, and every
+later launch comes back on it. In Claude Code that is `/model <name>` or a
+pick in the `/model` picker, kept at once as it was asked for, so an alias
+such as `opus[1m]` keeps its meaning; picking the default drops the kept
+model, and the session follows the CLI's default again. A model Claude Code
+fell back to by itself, the model a subagent or a skill runs on, and a
+switch while the session waits to go back on a provider it fell off are
+never kept. In Codex, a model changed with its `/model` picker is kept when
+the first turn on it ends; Plan mode's model is not kept. A model is kept
+only when the next launch can start on it: on a provider that lists its
+models, one of them; otherwise a Claude model or alias for Claude Code, and
+for Codex on its own login a model OpenAI names. A session that never
+switched keeps following the default.
+
 The level is put after a launch's extra arguments and restart flags, so an
 `--effort` among them gives way to it. Set a session's level on the form, or
 every session's with `default_effort`.

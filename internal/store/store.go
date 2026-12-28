@@ -377,6 +377,17 @@ func (s *Store) SetAccount(id, account string) error {
 	return nil
 }
 
+// SetModel records the model a session runs on from its next launch, "" for
+// the CLI's default. Like SetEffort, it is the model the session itself moved
+// to; a move onto another provider is SetLaunchTarget's.
+func (s *Store) SetModel(id, model string) error {
+	res, err := s.exec(s.db, `UPDATE sessions SET model = ? WHERE id = ?`, model, id)
+	if err != nil {
+		return err
+	}
+	return requireRow(res, id)
+}
+
 // SetEffort records the reasoning level a session runs at from its next
 // launch, "" to have it follow the tool's default_effort again. The running
 // process is untouched: it is the level the session itself moved to.

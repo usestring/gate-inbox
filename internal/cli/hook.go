@@ -67,7 +67,7 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 			var event hooks.CodexPayload
 			if json.Unmarshal(payload, &event) == nil {
 				if id, adopted, ok := manager.CodexThreadRow(event.Thread); ok && !adopted {
-					sessioncmd.CodexEffortHook(configDir, id, event.Thread, event.TranscriptPath)
+					sessioncmd.CodexTurnHook(configDir, id, event.Thread, event.TranscriptPath)
 				}
 			}
 		}
@@ -181,6 +181,11 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 		// The plugin's effort mod, after the session moved to another level.
 		if payload, err := io.ReadAll(io.LimitReader(in, 1<<16)); err == nil {
 			sessioncmd.EffortPickedHook(configDir, sessionID, payload)
+		}
+	case "model-picked":
+		// The plugin's model mod, after the session switched model.
+		if payload, err := io.ReadAll(io.LimitReader(in, 1<<16)); err == nil {
+			sessioncmd.ModelPickedHook(configDir, sessionID, payload)
 		}
 	case "ask-answered":
 		payload, err := io.ReadAll(io.LimitReader(in, 1<<20))

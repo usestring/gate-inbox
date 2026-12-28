@@ -440,6 +440,38 @@ func BackOn(cfg config.Config, toolName string, tool config.Tool, name, model st
 	return Model(harness, name, p, model), nil
 }
 
+// KeepsModel is whether model, which a running session of toolName on
+// provider name ("" for the CLI's own login) moved to, is one a later launch
+// can name: a model the launch cannot start on would leave the session dead
+// at its next restart or wake. On a provider that lists its models it must
+// be one of them. Otherwise a claude session keeps a Claude model or alias,
+// which its own login and a proxy's Claude aliases serve, and a codex session
+// a model its own login serves or, on a provider, any model the provider's
+// own list offered it. Other CLIs keep none.
+func KeepsModel(cfg config.Config, toolName string, tool config.Tool, name, model string) bool {
+	model = strings.TrimSpace(model)
+	harness, err := Harness(toolName, tool)
+	if err != nil || model == "" {
+		return false
+	}
+	if name != "" {
+		p, ok := cfg.Providers[name]
+		if !ok {
+			return false
+		}
+		if len(p.Models) > 0 && !openModels(harness, p) {
+			return slices.Contains(p.Models, strings.TrimPrefix(model, name+"/"))
+		}
+	}
+	switch harness {
+	case HarnessClaude:
+		return isClaudeModel(model)
+	case HarnessCodex:
+		return name != "" || ownLoginServes(harness, model)
+	}
+	return false
+}
+
 // reasoningModel is OpenAI's o-series names: o3, o4-mini.
 var reasoningModel = regexp.MustCompile(`^o[0-9]`)
 

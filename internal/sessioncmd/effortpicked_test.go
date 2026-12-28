@@ -192,7 +192,7 @@ func TestCodexEffortHookKeepsALevelTheRolloutMovedTo(t *testing.T) {
 			}
 			rollout := filepath.Join(t.TempDir(), "rollout-2026-12-28T10-00-00-"+thread+".jsonl")
 			writeCodexRollout(t, rollout, thread, tc.turns...)
-			CodexEffortHook(h.sessions.configDir, row.ID, tc.thread, rollout)
+			CodexTurnHook(h.sessions.configDir, row.ID, tc.thread, rollout)
 			if got := effortOf(t, h, row.ID); got != tc.want {
 				t.Fatalf("row effort = %q, want %q", got, tc.want)
 			}

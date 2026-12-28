@@ -192,12 +192,19 @@ func commandAllowed(pattern, command string) bool {
 // own text. An escaped one does not count: the shell removes the backslash and
 // still runs one command, so a rule covering what comes before it covers the
 // whole line.
+//
+// A parenthesis counts too: bash opens a subshell with one, and zsh runs a
+// command for =(...) and for a glob qualifier such as *(e:...:). A comment
+// is read as the shell reads it, to the end of its line with no escapes, so a
+// backslash before its newline does not join the next line to it.
 func HasMeta(command string) bool {
 	for i := 0; i < len(command); i++ {
 		switch c := command[i]; {
 		case c == '\\':
 			i++
-		case strings.ContainsRune(CommandMeta, rune(c)):
+		case c == '#' && (i == 0 || command[i-1] == ' ' || command[i-1] == '\t'):
+			return strings.ContainsAny(command[i:], "\n\r")
+		case c == '(' || c == ')' || strings.ContainsRune(CommandMeta, rune(c)):
 			return true
 		}
 	}
@@ -290,11 +297,11 @@ func pathMatches(pattern string, call Call, deny bool) bool {
 		return false
 	}
 	res := []*regexp.Regexp{re}
-	if deny {
-		if real, ok := physicalGlob(root); ok && real != root {
-			if re, err := globRegexp(real); err == nil {
-				res = append(res, re)
-			}
+	// The rule's own directory read through its links is where the files it
+	// names really are.
+	if real, ok := physicalGlob(root); ok && real != root {
+		if re, err := globRegexp(real); err == nil {
+			res = append(res, re)
 		}
 	}
 	target := ""
@@ -328,20 +335,27 @@ func pathMatches(pattern string, call Call, deny bool) bool {
 		if resolved, ok := physical(path); ok && resolved != path {
 			candidates = append(candidates, resolved)
 		}
-	} else if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+	} else if resolved, ok := physical(path); ok && resolved != path {
+		// The same read for an allow: a file not written yet through a
+		// linked directory lands wherever that link points.
 		candidates = append(candidates, resolved)
 	}
-	matches := func(c string) bool {
+	matches := func(c string, res []*regexp.Regexp) bool {
 		if search {
 			c = filepath.Join(c, "\x01", "\x01")
 		}
 		return slices.ContainsFunc(res, func(re *regexp.Regexp) bool { return re.MatchString(c) })
 	}
 	if deny {
-		return slices.ContainsFunc(candidates, matches)
+		return slices.ContainsFunc(candidates, func(c string) bool { return matches(c, res) })
 	}
-	for _, c := range candidates {
-		if !matches(c) {
+	// An allow needs the path as written to match the rule as written, and the
+	// file it reaches to match the rule at either spelling.
+	if !matches(candidates[0], res[:1]) {
+		return false
+	}
+	for _, c := range candidates[1:] {
+		if !matches(c, res) {
 			return false
 		}
 	}

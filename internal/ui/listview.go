@@ -341,6 +341,18 @@ func (m *Model) railLines(width, height int) []contentLine {
 			}
 		}
 	}
+	// On a phone the replies a session at rest is waiting for ride one row
+	// over the opening block, or stand in for it, while the list keeps its
+	// floor.
+	if line, ok := m.replyBarLine(width); ok {
+		if opening == nil && listHeight-2 >= railListMin {
+			opening = []contentLine{line}
+			listHeight -= 2
+		} else if opening != nil && listHeight-1 >= railListMin {
+			opening = append([]contentLine{line}, opening...)
+			listHeight--
+		}
+	}
 	var rows []contentLine
 	// The tab bar heads the rail whenever the Review queue experiment is on,
 	// so the Reviews tab is one key away and its count shows from Sessions.

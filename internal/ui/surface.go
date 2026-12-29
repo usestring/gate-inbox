@@ -461,6 +461,9 @@ type contentLine struct {
 	// choice is the 1-based dialog choice a tap on this row of the ask card
 	// arms and answers: see askcard.go.
 	choice int
+	// replies are the phone reply bar's tap targets on this row: see
+	// replybar.go. A pointer keeps the line comparable.
+	replies *[]replySpan
 }
 
 // paintContent paints a content column, leaving raw rows unfilled. A frame

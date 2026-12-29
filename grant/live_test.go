@@ -26,6 +26,33 @@ func TestAllowsReadsBashRulesNarrowly(t *testing.T) {
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch $(id)"), false},
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch\nrm x"), false},
 		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("echo ./bin/fetch"), false},
+		// A comment ends at the newline whatever it holds, so the next line runs.
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch # note \\\nrm x"), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch # note \\$(id); x"), true},
+		// zsh runs a command for =(...) and for a glob qualifier.
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch =(id)"), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch *(e:'id':)"), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch (id)"), false},
+		// An escaped or mid-word # is not a comment.
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch --tag=v1#2 \\#x"), true},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch x\\ # $(id)"), false},
+		// A quoted # is text, so what follows it still runs.
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \" # $(id)\""), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch ' # x' $(id)"), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \"a\\\" # $(id)\""), false},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch 'a' # $(id)"), true},
+		{Grant{KindRule, "Bash(./bin/fetch:*)"}, bash("./bin/fetch \\(x\\)"), true},
+		// A parenthesis inside quotes is text to the shell.
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "fix(ui): keep the draft"`), true},
+		{Grant{KindRule, "Bash(python3 -c:*)"}, bash(`python3 -c "print(1)"`), true},
+		{Grant{KindRule, "Bash(jq -r:*)"}, bash(`jq -r 'map(.x)' a.json`), true},
+		{Grant{KindRule, "Bash(jq -r:*)"}, bash(`jq -r '$x | ; & > y'`), true},
+		// Double quotes still substitute; an open quote is not read.
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "$(id)"`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash("git commit -m \"`id`\""), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m "fix(ui)" (id)`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash(`git commit -m 'x`), false},
+		{Grant{KindRule, "Bash(git commit:*)"}, bash("git commit -m 'a\nb'"), false},
 		{Grant{KindRule, "Bash(bash ./scripts/:*)"}, bash("bash ./scripts/x.sh"), true},
 		{Grant{KindRule, "Bash(npm run test)"}, bash("npm run test"), true},
 		{Grant{KindRule, "Bash(npm run test)"}, bash("npm run test -- -u"), false},
@@ -111,6 +138,28 @@ func TestAllowsFollowsLinks(t *testing.T) {
 	rule := Grant{KindRule, "Read(/" + allowed + "/**)"}
 	if Allows(rule, Call{Tool: "Read", Input: map[string]any{"file_path": filepath.Join(allowed, "link")}}) {
 		t.Fatal("a link out of the allowed directory was let through")
+	}
+	// A file not written yet is reached through the directories that are.
+	if err := os.Symlink(secret, filepath.Join(allowed, "out")); err != nil {
+		t.Fatal(err)
+	}
+	write := Grant{KindRule, "Edit(/" + allowed + "/**)"}
+	if Allows(write, Call{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(allowed, "out", "new")}}) {
+		t.Fatal("a new file through a linked directory out of the allowed directory was let through")
+	}
+	if !Allows(write, Call{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(allowed, "sub", "new")}}) {
+		t.Fatal("a new file inside the allowed directory was refused")
+	}
+	// A rule naming the directory through a link still covers what is in it.
+	if err := os.Symlink(allowed, filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	viaAlias := Grant{KindRule, "Edit(/" + filepath.Join(dir, "alias") + "/**)"}
+	for _, name := range []string{"new", "link"} {
+		want := name == "new"
+		if got := Allows(viaAlias, Call{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(dir, "alias", name)}}); got != want {
+			t.Errorf("Write %s through a rule naming a linked directory: %v, want %v", name, got, want)
+		}
 	}
 }
 

@@ -39,7 +39,13 @@ func TestDefaultLegendAlwaysKeepsQuestionMark(t *testing.T) {
 	for _, width := range []int{40, 60, 80, 100} {
 		m.width, m.height = width, 40
 		footer := ansi.Strip(m.viewFooter())
-		if !strings.Contains(footer, "^/ more") {
+		// A terminal too narrow for two panels is a phone, which cannot send
+		// ctrl+/: its "more" is the key map's ctrl+h.
+		want := "^/ more"
+		if width < minSplitWidth {
+			want = "^h more"
+		}
+		if !strings.Contains(footer, want) {
 			t.Errorf("%d-column footer dropped the peek key:\n%s", width, footer)
 		}
 	}

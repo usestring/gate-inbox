@@ -71,3 +71,22 @@ func TestAKeyNoPressCanSpellIsReported(t *testing.T) {
 		t.Errorf("a refused override left fold_all on %q, want its default", got)
 	}
 }
+
+// A phone's SSH client speaks the legacy key encoding from an ASCII keyboard,
+// so a hint for it may only name the keys that encoding has a byte for.
+func TestPlainTerminalKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"j": true, "G": true, "?": true, "+": true, " ": true,
+		"enter": true, "esc": true, "tab": true, "shift+tab": true, "up": true, "pgdown": true, "f3": true,
+		"ctrl+q": true, `ctrl+\`: true, "ctrl+]": true, "ctrl+_": true, "ctrl+^": true, "ctrl+@": true, "ctrl+space": true,
+		"alt+y": true, "alt+,": true, "alt+.": true, `alt+\`: true, "ctrl+alt+s": true, "alt+up": true,
+		"ctrl+.": false, "ctrl+/": false, "ctrl+,": false, "ctrl+1": false, "ctrl++": false,
+		"ctrl+i": false, "ctrl+m": false, "ctrl+[": false,
+		"§": false, "±": false, "f13": false, "ctrl+up": false, "shift+up": false, "ctrl+shift+t": false,
+		"ctrl+enter": false, "super+k": false, "": false, "banana": false,
+	} {
+		if got := PlainTerminalKey(key); got != want {
+			t.Errorf("PlainTerminalKey(%q) = %v, want %v", key, got, want)
+		}
+	}
+}

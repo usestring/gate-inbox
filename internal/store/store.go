@@ -230,6 +230,9 @@ type Store struct {
 	// repoCatalog is set once the repo_catalog tables are seen; see
 	// hasRepoCatalog.
 	repoCatalog atomic.Bool
+	// selfSnooze is set once sessions has its self_snooze_until column; see
+	// hasSelfSnooze.
+	selfSnooze atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -1455,8 +1458,19 @@ func (s *Store) SetAcked(id string, acked bool) error {
 // Only the operator's own input calls it: a message Gate Inbox, an extension
 // or another session queued is not a person attending to the session, however
 // it reaches the pane. See Session.OperatorAt.
+//
+// It also lifts a snooze the session set on itself: the operator has just
+// given it something, and its reply should not be hidden from them. A mute
+// or snooze the operator set stays.
 func (s *Store) SetOperatorAt(id string, at time.Time) error {
-	res, err := s.exec(s.db, `UPDATE sessions SET operator_at = ? WHERE id = ?`, encodeTime(at), id)
+	query := `UPDATE sessions SET operator_at = ? WHERE id = ?`
+	if s.hasSelfSnooze() {
+		query = `UPDATE sessions SET operator_at = ?,
+			muted = CASE WHEN ` + selfSnoozeHeld + ` THEN 0 ELSE muted END,
+			muted_until = CASE WHEN ` + selfSnoozeHeld + ` THEN 0 ELSE muted_until END
+			WHERE id = ?`
+	}
+	res, err := s.exec(s.db, query, encodeTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -1469,8 +1483,11 @@ func (s *Store) SetOperatorAt(id string, at time.Time) error {
 // replaces a snooze: a mute set this way has no end, and an unmute leaves
 // none behind.
 func (s *Store) SetMuted(id string, muted bool) error {
-	res, err := s.exec(s.db,
-		`UPDATE sessions SET muted = ?, muted_until = 0 WHERE id = ?`, boolToInt(muted), id)
+	query := `UPDATE sessions SET muted = ?, muted_until = 0 WHERE id = ?`
+	if s.hasSelfSnooze() {
+		query = `UPDATE sessions SET muted = ?, muted_until = 0, self_snooze_until = 0 WHERE id = ?`
+	}
+	res, err := s.exec(s.db, query, boolToInt(muted), id)
 	if err != nil {
 		return err
 	}
@@ -1480,7 +1497,8 @@ func (s *Store) SetMuted(id string, muted bool) error {
 // SetSnoozed mutes a session until until, replacing any mute or snooze it
 // already has. Nothing here lifts it: the board's poll does, through
 // DerivedState.EndSnooze. It refuses while the Timed snooze experiment is
-// off, so no caller that missed the switch can set one.
+// off, so no caller that missed the switch can set one. The snooze is the
+// caller's, never a session's own; SetSelfSnoozed sets that.
 func (s *Store) SetSnoozed(id string, until time.Time) error {
 	if until.IsZero() {
 		return errors.New("a snooze needs a time to end at")
@@ -1488,8 +1506,11 @@ func (s *Store) SetSnoozed(id string, until time.Time) error {
 	if !s.SnoozeEnabled() {
 		return ErrSnoozeOff
 	}
-	res, err := s.exec(s.db,
-		`UPDATE sessions SET muted = 1, muted_until = ? WHERE id = ?`, encodeTime(until), id)
+	query := `UPDATE sessions SET muted = 1, muted_until = ? WHERE id = ?`
+	if s.hasSelfSnooze() {
+		query = `UPDATE sessions SET muted = 1, muted_until = ?, self_snooze_until = 0 WHERE id = ?`
+	}
+	res, err := s.exec(s.db, query, encodeTime(until), id)
 	if err != nil {
 		return err
 	}

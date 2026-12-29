@@ -768,6 +768,30 @@ func TestMuteOffersNoSnoozeWhileTheExperimentIsOff(t *testing.T) {
 	}
 }
 
+// With the experiment on, mute with no session id is the calling session
+// snoozing itself; off, the id is still required.
+func TestMuteWithNoIDSnoozesTheCaller(t *testing.T) {
+	fake := &fakeSessions{snoozeOn: true}
+	if err := runMute(&bytes.Buffer{}, fake, []string{"--for", "30m"}, "cafe0001"); err != nil {
+		t.Fatalf("mute --for with no id: %v", err)
+	}
+	if fake.targetID != "" || fake.snoozedUntil.IsZero() {
+		t.Fatalf("mute --for with no id snoozed %q until %v, want the caller (no target named)", fake.targetID, fake.snoozedUntil)
+	}
+	fake = &fakeSessions{snoozeOn: true}
+	if err := runMute(&bytes.Buffer{}, fake, []string{"--off"}, "cafe0001"); err != nil || fake.callerID != "cafe0001" || fake.muted || fake.targetID != "" {
+		t.Fatalf("mute --off with no id: err = %v caller %q muted = %v target %q", err, fake.callerID, fake.muted, fake.targetID)
+	}
+
+	fake = &fakeSessions{}
+	if err := runMute(&bytes.Buffer{}, fake, nil, "cafe0001"); err == nil || !strings.HasSuffix(err.Error(), usageMute) {
+		t.Fatalf("mute with no id while off: err = %v, want the usage", err)
+	}
+	if fake.muted {
+		t.Fatal("mute with no id while off reached the session")
+	}
+}
+
 func TestCleanupChildrenForwardsItsFilters(t *testing.T) {
 	fake := &fakeSessions{}
 	out := &bytes.Buffer{}

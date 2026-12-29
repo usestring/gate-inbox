@@ -36,6 +36,7 @@ var migrationCompatible = map[int64]bool{
 	11: true, // a new table
 	12: true, // a column with a default
 	13: true, // four new tables
+	14: true, // a column with a default
 }
 
 // migrationRunsWithout says, for every migration this build carries, whether
@@ -67,6 +68,7 @@ var migrationRunsWithout = map[int64]bool{
 	11: true, // pull requests keep no tier of their own; see hasPRPriorities
 	12: true, // briefs go without their intent; see hasBriefIntent
 	13: true, // no repository catalog: short names resolve as before; see hasRepoCatalog
+	14: true, // sessions cannot snooze themselves; see hasSelfSnooze
 }
 
 // runsBehind reports whether this build can work on a database in state,

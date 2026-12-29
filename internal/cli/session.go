@@ -45,7 +45,7 @@ const (
 	usageSwitchAccount = "switch-account <session-id> [--account <name>] [--json]"
 	usageArchive       = "archive <session-id> [--restore] [--json]"
 	usageMute          = "mute <session-id> [--off] [--json]"
-	usageMuteSnooze    = "mute <session-id> [--for <duration> | --until <time> | --off] [--json]"
+	usageMuteSnooze    = "mute [<session-id>] [--for <duration> | --until <time> | --off] [--json]"
 	usageCleanup       = "cleanup-children [--status <state>] [--all] [--dry-run] [--json]"
 	usagePark          = "park [--dry-run] [--json]"
 	usageUnpark        = "unpark [--json]"
@@ -748,7 +748,9 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 //
 // The snooze flags are the Timed snooze experiment: with it off they are
 // not defined, so the usage does not offer them and passing one is the
-// unknown-flag error any other would be.
+// unknown-flag error any other would be. With it on, the session id may be
+// left out: the calling session snoozes itself, with --for or --until, up to
+// 24h, and only over a snooze of its own (see sessioncmd.Sessions.Snooze).
 func runMute(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	usage, snooze := usageMute, sessions.SnoozeEnabled()
 	if snooze {
@@ -762,9 +764,17 @@ func runMute(out io.Writer, sessions sessionCommands, args []string, sessionID s
 		set.StringVar(&until, "until", "", "snooze: mute until this time, written 15:04, 2006-01-02, 2006-01-02 15:04 or RFC3339")
 	}
 	asJSON := cmdline.JSONFlag(set)
-	operands, err := parseCommand(out, set, args, 1, 1)
+	least := 1
+	if snooze {
+		least = 0
+	}
+	operands, err := parseCommand(out, set, args, least, 1)
 	if err != nil {
 		return err
+	}
+	target := ""
+	if len(operands) == 1 {
+		target = operands[0]
 	}
 	end, err := sessioncmd.ParseSnoozeEnd(length, until, time.Now())
 	if err != nil {
@@ -773,11 +783,11 @@ func runMute(out io.Writer, sessions sessionCommands, args []string, sessionID s
 	var muted sessioncmd.Session
 	switch {
 	case end.IsZero():
-		muted, err = sessions.Mute(sessionID, operands[0], !*off)
+		muted, err = sessions.Mute(sessionID, target, !*off)
 	case *off:
 		return fmt.Errorf("usage: %s %s: --off unmutes, so it takes no --for or --until", program, usage)
 	default:
-		muted, err = sessions.Snooze(sessionID, operands[0], end)
+		muted, err = sessions.Snooze(sessionID, target, end)
 	}
 	if err != nil {
 		return err

@@ -244,7 +244,7 @@ func TestSearchFindsAMutedRowByItsLabel(t *testing.T) {
 		t.Fatal("an unmuted row matched the muted label")
 	}
 	sess.Muted = true
-	if !matchesLiteralMetadata(sess, "", mutedStatusLabel) {
+	if q := search.ParseQuery(mutedStatusLabel); literalMetadataTerms(sess, "", q) != q.Full() {
 		t.Fatal("literal search missed a muted row by the label it shows")
 	}
 	if _, ok := fuzzyMetadataScore(sess, mutedStatusLabel); !ok {
@@ -403,7 +403,7 @@ func TestUnmuteAllListedRespectsSearch(t *testing.T) {
 			m.searchText = map[string]string{visible.ID: tc.paneText}
 			if tc.history {
 				m.historyQuery = tc.query
-				m.historyHits = map[string]search.Hit{visible.ID: {Key: visible.ID}}
+				m.historyHits = map[string]search.Hit{visible.ID: {Key: visible.ID, Terms: 1}}
 			}
 			m.rebuildRows()
 			wantApplies := !tc.wantVisibleMuted || !tc.wantHiddenMuted

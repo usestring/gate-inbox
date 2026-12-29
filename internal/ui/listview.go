@@ -247,10 +247,10 @@ func (m *Model) searchFieldLine(width int) string {
 // where the hit was.
 func (m *Model) matchedInPane(sess store.Session) bool {
 	query := strings.ToLower(strings.TrimSpace(m.search))
-	if query == "" || m.searchTitleOnly || matchesMetadata(sess, m.sessionSummary(sess), query) {
+	if query == "" || m.searchTitleOnly {
 		return false
 	}
-	return strings.Contains(m.searchText[sess.ID], query)
+	return m.termsFound(sess, query).needsPane()
 }
 
 // paneHitBadge wears the search field's own glyph, so the mark and the field

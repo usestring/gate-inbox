@@ -52,7 +52,7 @@ func TestFuzzySearchRanksTitleFirstAndHistoryLast(t *testing.T) {
 	}
 	m.searchText = map[string]string{"pane": "gtin"}
 	m.historyQuery = "gtin"
-	m.historyHits = map[string]search.Hit{"history": {Key: "history", Count: 1, Score: 1000}}
+	m.historyHits = map[string]search.Hit{"history": {Key: "history", Terms: 1, Count: 1, Score: 1000}}
 	filterFor(m, "gtin")
 	want := []string{"s:literal", "s:fuzzy", "s:tie", "s:loose", "s:pane", "s:history"}
 	if got := rowKeys(m); !slices.Equal(got, want) {

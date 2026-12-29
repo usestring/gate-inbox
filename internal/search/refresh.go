@@ -402,7 +402,7 @@ func (x *Index) splice(t Target, rebuild bool, indexed int64, st stamp, text []b
 	if len(text) > 0 {
 		s.addTrigrams(was, &x.scratch)
 	}
-	x.last.query, x.last.hits = "", nil
+	x.last.terms, x.last.holders = nil, nil
 	if len(s.text) > x.sessionBytes {
 		x.trim(s, x.sessionBytes)
 	}
@@ -524,7 +524,7 @@ func (x *Index) prune(wanted map[string]bool) bool {
 		}
 	}
 	if pruned {
-		x.last.query, x.last.hits = "", nil
+		x.last.terms, x.last.holders = nil, nil
 	}
 	return pruned
 }

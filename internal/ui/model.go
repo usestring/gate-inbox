@@ -593,6 +593,12 @@ type Model struct {
 	historyHits  map[string]search.Hit
 	historyQuery string
 	historySeq   int
+	// parsedQuery is the last query termsFound parsed, which every row of a
+	// frame asks for again.
+	parsedQuery struct {
+		raw   string
+		terms search.Query
+	}
 
 	net netStats
 
@@ -4586,36 +4592,28 @@ func baseName(path string) string {
 	return path
 }
 
-// matchesMetadata is a hit on what the row itself prints. Kept apart from
-// matchesSearch so a row can say which of the two kept it. summary is the
-// title the row wears after its name (sessionSummary).
+// matchesMetadata is whether what the row itself prints holds every term of
+// query. Kept apart from matchesSearch so a row can say which of the two kept
+// it. summary is the title the row wears after its name (sessionSummary).
 func matchesMetadata(sess store.Session, summary, query string) bool {
-	if matchesLiteralMetadata(sess, summary, query) {
-		return true
+	q := search.ParseQuery(query)
+	fuzzy, _ := fuzzyMetadataTerms(sess, q)
+	return literalMetadataTerms(sess, summary, q)|fuzzy == q.Full()
+}
+
+// literalMetadataTerms is the terms the row's fields hold literally. The
+// summary is matched literally only: it can be a whole opening prompt, which
+// a fuzzy subsequence would match for almost any query.
+func literalMetadataTerms(sess store.Session, summary string, q search.Query) search.Mask {
+	mask := q.Mask(strings.ToLower(sess.Name)) |
+		q.Mask(strings.ToLower(sess.Tool)) |
+		q.Mask(strings.ToLower(sess.Group)) |
+		q.Mask(strings.ToLower(sess.Status)) |
+		q.Mask(strings.ToLower(summary))
+	if sess.Muted {
+		mask |= q.Mask(mutedStatusLabel)
 	}
-	_, matched := fuzzyMetadataScore(sess, query)
-	return matched
-}
-
-// matchesLiteralMetadata matches the summary literally only: it can be a
-// whole opening prompt, which a fuzzy subsequence would match for almost
-// any query.
-func matchesLiteralMetadata(sess store.Session, summary, query string) bool {
-	return search.Match(strings.ToLower(sess.Name), query) ||
-		search.Match(strings.ToLower(sess.Tool), query) ||
-		search.Match(strings.ToLower(sess.Group), query) ||
-		search.Match(strings.ToLower(sess.Status), query) ||
-		search.Match(strings.ToLower(summary), query) ||
-		sess.Muted && search.Match(mutedStatusLabel, query)
-}
-
-// matchesSearch also reaches into what the session is showing, so the one
-// that mentioned a hostname or a ticket is findable without having been
-// named for it. paneText is already stripped and lowercased by the poll, and
-// is empty for a session with no capture, which then matches on metadata
-// alone the way it always did.
-func matchesSearch(sess store.Session, summary, query, paneText string) bool {
-	return matchesMetadata(sess, summary, query) || search.Match(paneText, query)
+	return mask
 }
 
 func newID() string {

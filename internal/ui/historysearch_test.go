@@ -115,11 +115,11 @@ func TestHistorySearchDropsStaleAnswersAndClears(t *testing.T) {
 	m, _, _ := historyModel(t)
 	m.searching, m.search = true, "db-primary"
 	m.rebuildRows()
-	m.applyHistorySearch(historySearchMsg{query: "db-primary-07", hits: []search.Hit{{Key: "3", Count: 1, Score: 1}}})
+	m.applyHistorySearch(historySearchMsg{query: "db-primary-07", hits: []search.Hit{{Key: "3", Terms: 1, Count: 1, Score: 1}}})
 	if m.historyHits != nil {
 		t.Fatal("an answer to a query no longer on screen was applied")
 	}
-	m.applyHistorySearch(historySearchMsg{query: "db-primary", hits: []search.Hit{{Key: "3", Count: 1, Score: 1}}})
+	m.applyHistorySearch(historySearchMsg{query: "db-primary", hits: []search.Hit{{Key: "3", Terms: 1, Count: 1, Score: 1}}})
 	if _, ok := m.historyHits["3"]; !ok {
 		t.Fatal("the current query's answer was dropped")
 	}
@@ -160,7 +160,7 @@ func TestHistorySearchDebounceIgnoresSupersededTimers(t *testing.T) {
 	}
 
 	// Two runes cannot be answered: no hits come back, and none linger.
-	m.historyHits, m.historyQuery = map[string]search.Hit{"3": {Key: "3"}}, "db-pr"
+	m.historyHits, m.historyQuery = map[string]search.Hit{"3": {Key: "3", Terms: 1}}, "db-pr"
 	m.search = "db"
 	if cmd := m.scheduleHistorySearch(); cmd == nil {
 		t.Fatal("a short query still arms a timer; the index refuses it when asked")
@@ -188,9 +188,9 @@ func TestQueryRailRanksByRelevance(t *testing.T) {
 	m.history = search.New(search.Options{})
 	m.searching, m.search = true, "provider"
 	m.applyHistorySearch(historySearchMsg{query: "provider", hits: []search.Hit{
-		{Key: "2", Count: 9, Score: 6.5},
-		{Key: "1", Count: 1, Score: 0.4},
-		{Key: "5", Count: 1, Score: 0.4},
+		{Key: "2", Terms: 1, Count: 9, Score: 6.5},
+		{Key: "1", Terms: 1, Count: 1, Score: 0.4},
+		{Key: "5", Terms: 1, Count: 1, Score: 0.4},
 	}})
 	if got := sessionNames(m); fmt.Sprint(got) != "[delta-provider gamma beta alpha epsilon]" {
 		t.Fatalf("ranked rail = %v", got)

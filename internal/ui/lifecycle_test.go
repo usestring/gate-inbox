@@ -2676,7 +2676,7 @@ func TestRestoreAllFromFocusRespectsSearch(t *testing.T) {
 			}
 			if source == "history" {
 				m.historyQuery = "needle987"
-				m.historyHits = map[string]search.Hit{candidates[0].ID: {Key: candidates[0].ID}}
+				m.historyHits = map[string]search.Hit{candidates[0].ID: {Key: candidates[0].ID, Terms: 1}}
 			}
 			m.rebuildRows()
 			m.selectSessionRow(t, "live")

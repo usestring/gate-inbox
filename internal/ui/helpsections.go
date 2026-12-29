@@ -82,7 +82,7 @@ func helpSections() []helpSection {
 			listRow(keymap.NewSession, "quick new session: starts the agent settings names, asking only on ask"),
 			listRow(keymap.Dismiss, "skip"),
 			listRow(keymap.Archive, "kill it: close the pane and file the row"),
-			listRow(keymap.Search, "fuzzy search; tab toggles title-only, esc closes, deleting text clears"),
+			listRow(keymap.Search, "words in any order, \"quote\" a phrase; tab title-only, esc closes"),
 			listRow(keymap.Triage, "triage: this group as one queue, head first"),
 			listRow(keymap.Settings, "settings"),
 			listRow(keymap.QuickActions, "quick actions: type what you want, ↵ runs it, and it shows the key"),

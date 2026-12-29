@@ -4616,17 +4616,6 @@ func literalMetadataTerms(sess store.Session, summary string, q search.Query) se
 	return mask
 }
 
-// matchesSearch also reaches into what the session is showing, so the one
-// that mentioned a hostname or a ticket is findable without having been
-// named for it. paneText is already stripped and lowercased by the poll, and
-// is empty for a session with no capture, which then matches on metadata
-// alone the way it always did. Each term may be found in either.
-func matchesSearch(sess store.Session, summary, query, paneText string) bool {
-	q := search.ParseQuery(query)
-	fuzzy, _ := fuzzyMetadataTerms(sess, q)
-	return literalMetadataTerms(sess, summary, q)|fuzzy|q.Mask(paneText) == q.Full()
-}
-
 func newID() string {
 	buf := make([]byte, 4)
 	if _, err := rand.Read(buf); err != nil {

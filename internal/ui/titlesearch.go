@@ -43,7 +43,8 @@ func (m *Model) searchMatches(sess store.Session, query string) bool {
 // termSources is where a row holds a query's terms: each mask is the terms
 // one place holds. A row matches when the places together hold every term,
 // so one word may be in the title, another on the pane and a third in the
-// transcript.
+// transcript. A place after the one that completed the query is left
+// unread, at zero.
 type termSources struct {
 	full search.Mask
 	// title is the name and generated title; metadata adds what else the
@@ -63,15 +64,25 @@ func (m *Model) parseQuery(query string) search.Query {
 	return m.parsedQuery.terms
 }
 
+// termsFound reads the row's places in tier order and stops at the first
+// that completes the query, which every termSources question allows: each
+// asks of the places in that order. The filter, the ranking and each badge
+// ask per row per frame, and the fuzzy pass is the costly one.
 func (m *Model) termsFound(sess store.Session, query string) termSources {
 	q := m.parseQuery(query)
 	src := termSources{full: q.Full(), title: m.titleTerms(sess, q), titleOnly: m.searchTitleOnly}
-	if m.searchTitleOnly {
+	if m.searchTitleOnly || src.title == src.full {
 		return src
 	}
-	src.metadata = literalMetadataTerms(sess, m.sessionSummary(sess), q)
-	src.fuzzy, src.fuzzyScore = fuzzyMetadataTerms(sess, q)
-	src.pane = q.Mask(m.searchText[sess.ID])
+	if src.metadata = literalMetadataTerms(sess, m.sessionSummary(sess), q); src.title|src.metadata == src.full {
+		return src
+	}
+	if src.fuzzy, src.fuzzyScore = fuzzyMetadataTerms(sess, q); src.onRow() == src.full {
+		return src
+	}
+	if src.pane = q.Mask(m.searchText[sess.ID]); src.onRow()|src.pane == src.full {
+		return src
+	}
 	if hit, ok := m.historyHit(sess); ok {
 		src.hit, src.history = hit, hit.Terms
 	}

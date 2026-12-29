@@ -117,7 +117,7 @@ type Index struct {
 }
 
 // session is one source: what the index remembers about the file, and the
-// text it has read from it, lowercased, one turn per line.
+// text it has read from it, lowercased, one line per line of each turn.
 // stamp is what a refresh pass compares this session's file against.
 func (s *session) stamp() stamp {
 	return stamp{size: s.size, mtime: s.mtime, tail: s.tail, tailRead: s.tailRead}
@@ -541,12 +541,7 @@ func (s *session) proximity(terms [][]needle, per [][]int) int {
 	}
 	best := 0
 	for _, pos := range at {
-		lo := max(bytes.LastIndexByte(s.text[:pos], '\n')+1, pos-proximityWindow)
-		hi := len(s.text)
-		if nl := bytes.IndexByte(s.text[pos:], '\n'); nl >= 0 {
-			hi = pos + nl
-		}
-		hi = min(hi, pos+proximityWindow)
+		lo, hi := s.turnAround(pos)
 		window := s.text[lo:hi]
 		_, aEnd := matchAt(window, terms[anchor], pos-lo)
 		if aEnd < 0 {
@@ -558,11 +553,12 @@ func (s *session) proximity(terms [][]needle, per [][]int) int {
 			if i == anchor {
 				continue
 			}
-			// The occurrence nearest the anchor's.
+			// The occurrence nearest the anchor's. Matches come left to
+			// right, so past the anchor each is further than the last.
 			bestDist, bLo, bHi := -1, 0, 0
 			for from := 0; from < len(window); {
 				start, end := matchAt(window, parts, from)
-				if start < 0 {
+				if start < 0 || bestDist >= 0 && start-aEnd >= bestDist {
 					break
 				}
 				dist := max(0, start-aEnd, (pos-lo)-end)
@@ -586,6 +582,32 @@ func (s *session) proximity(terms [][]needle, per [][]int) int {
 		}
 	}
 	return best
+}
+
+// turnAround is the turn holding offset pos, clipped to proximityWindow
+// bytes either side of it. A turn runs on past its first line through every
+// line marked as its continuation, so a reply's later paragraphs are the
+// same turn as its first.
+func (s *session) turnAround(pos int) (lo, hi int) {
+	floor, ceil := max(0, pos-proximityWindow), min(len(s.text), pos+proximityWindow)
+	lo = bytes.LastIndexByte(s.text[:pos], '\n') + 1
+	for lo > floor && lo < len(s.text) && s.text[lo]&continuation != 0 {
+		lo = bytes.LastIndexByte(s.text[:lo-1], '\n') + 1
+	}
+	hi = pos
+	for hi < ceil {
+		nl := bytes.IndexByte(s.text[hi:ceil], '\n')
+		if nl < 0 {
+			hi = ceil
+			break
+		}
+		hi += nl
+		if hi+1 >= len(s.text) || s.text[hi+1]&continuation == 0 {
+			break
+		}
+		hi++
+	}
+	return max(lo, floor), hi
 }
 
 // kindAt is what wrote the line an offset falls in: the byte the line

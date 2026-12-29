@@ -44,6 +44,7 @@ func (m *Model) openPanePicker() {
 
 func (m *Model) panePickMatches() []panePickEntry {
 	query := strings.TrimSpace(m.panePicker.input.Value())
+	terms := search.ParseQuery(query)
 	var entries []panePickEntry
 	for _, sess := range m.listedSessions() {
 		if sess.Archived || sess.Status == status.Dead {
@@ -61,11 +62,10 @@ func (m *Model) panePickMatches() []panePickEntry {
 		}
 		// Each term may match the row's fields fuzzily or its title
 		// literally, in any order.
-		q := search.ParseQuery(query)
-		fuzzy, score := fuzzyMetadataTerms(sess, q)
-		if fuzzy == q.Full() {
+		fuzzy, score := fuzzyMetadataTerms(sess, terms)
+		if fuzzy == terms.Full() {
 			entries = append(entries, panePickEntry{sess: sess, score: score})
-		} else if fuzzy|q.Mask(strings.ToLower(m.sessionSummary(sess))) == q.Full() {
+		} else if fuzzy|terms.Mask(strings.ToLower(m.sessionSummary(sess))) == terms.Full() {
 			// A row that needs its title carries no fuzzy score, so it
 			// ranks after every row its name, tool, group or status matched.
 			entries = append(entries, panePickEntry{sess: sess})

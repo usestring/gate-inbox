@@ -141,12 +141,11 @@ func TestSearchShortTermsInAMultiWordQuery(t *testing.T) {
 // before rows that needed their transcript.
 func TestMultiWordRankKeepsTheTierOrder(t *testing.T) {
 	m := termsModel(t)
+	// billing-api and quiet each hold both words once, in one turn and not
+	// as a phrase, so they tie and keep the board's order.
 	if got := termsQuery(t, m, "staging collector"); fmt.Sprint(got) != "[collector-staging billing-api quiet]" &&
 		fmt.Sprint(got) != "[collector-staging quiet billing-api]" {
 		t.Fatalf("rows = %v", got)
-	}
-	if got := termsQuery(t, m, "staging collector"); got[0] != "collector-staging" {
-		t.Fatalf("title tier first: %v", got)
 	}
 }
 

@@ -213,13 +213,17 @@ func TestMultiWordRankingPrefersCloseTermsAndBalancedCounts(t *testing.T) {
 	}
 	write("scattered", scattered...)
 	write("sameturn", userLine("quagga herds graze beside the zebra"))
+	// One turn, two paragraphs: the second is a continuation line, and still
+	// the same turn.
+	write("paragraphs", userLine("quagga herds graze\n\nand later, the zebra"))
 	write("phrase", userLine("old note: zebra-quagga hybrid"))
 	refreshAll(t, x, targets)
 	var order []string
 	for _, h := range ranked(t, x, "quagga zebra") {
 		order = append(order, h.Key)
 	}
-	if fmt.Sprint(order) != "[phrase sameturn scattered]" {
+	// paragraphs and sameturn tie, and a tie falls to the key.
+	if fmt.Sprint(order) != "[phrase paragraphs sameturn scattered]" {
 		t.Fatalf("proximity rank = %v", order)
 	}
 

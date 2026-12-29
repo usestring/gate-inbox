@@ -312,7 +312,19 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// answer "what is this" before the dock answers "how loaded is the
 	// machine".
 	var opening []contentLine
-	if tier == dockFull && m.mode != modeCleared {
+	// On a phone a waiting session's question takes the opening block's place
+	// whatever the dock's tier: it is the reason the board was opened. It
+	// keeps the list its floor, giving up the question's own rows first.
+	if card := m.askCardLines(width); len(card) > 0 {
+		for len(card) > 0 && listHeight-len(card)-1 < railListMin {
+			card = dropAskPromptRow(card)
+		}
+		if len(card) > 0 {
+			opening = card
+			listHeight -= len(card) + 1
+		}
+	}
+	if opening == nil && tier == dockFull && m.mode != modeCleared {
 		block := m.sessionDetailLines(width)
 		for _, line := range m.promptLines(width) {
 			block = append(block, contentLine{text: line})

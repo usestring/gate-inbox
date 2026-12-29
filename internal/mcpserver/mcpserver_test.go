@@ -430,6 +430,67 @@ func TestMuteSessionOffersNoSnoozeWhileTheExperimentIsOff(t *testing.T) {
 	}
 }
 
+// A session snoozes itself through mute_session by leaving session_id out,
+// which only the experiment's schema allows and describes. Off, the tool is
+// exactly what it was: session_id required, and not a word about muting
+// yourself.
+func TestMuteSessionLetsASessionSnoozeItselfOnlyWhileTheExperimentIsOn(t *testing.T) {
+	listTool := func(fake *fakeSessionCommands) (*mcp.ClientSession, *mcp.Tool, map[string]any) {
+		t.Helper()
+		session := connectServer(t, newServer(t.TempDir(), "abc123", "test", &fakeTerminalCommands{}, fake))
+		listed, err := session.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("ListTools: %v", err)
+		}
+		for _, tool := range listed.Tools {
+			if tool.Name == "mute_session" {
+				raw, err := json.Marshal(tool.InputSchema)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var schema map[string]any
+				if err := json.Unmarshal(raw, &schema); err != nil {
+					t.Fatal(err)
+				}
+				return session, tool, schema
+			}
+		}
+		t.Fatal("mute_session is not listed")
+		return nil, nil, nil
+	}
+	requires := func(schema map[string]any, field string) bool {
+		list, _ := schema["required"].([]any)
+		for _, name := range list {
+			if name == field {
+				return true
+			}
+		}
+		return false
+	}
+
+	_, off, offSchema := listTool(&fakeSessionCommands{})
+	if off.Description != muteSessionAbout+muteSessionUse {
+		t.Fatalf("mute_session's description changed while the experiment is off: %q", off.Description)
+	}
+	if !requires(offSchema, "session_id") {
+		t.Fatalf("session_id is optional while the experiment is off: %v", offSchema)
+	}
+
+	fake := &fakeSessionCommands{snoozeOn: true}
+	session, on, onSchema := listTool(fake)
+	if requires(onSchema, "session_id") {
+		t.Fatalf("session_id is still required with the experiment on: %v", onSchema)
+	}
+	for _, want := range []string{"Omit session_id to snooze yourself", "at most 24h", "CI", "never when you have a question", "message from the user lifts it"} {
+		if !strings.Contains(on.Description, want) {
+			t.Fatalf("mute_session's description lacks %q: %s", want, on.Description)
+		}
+	}
+	if text, isError := callText(t, session, "mute_session", map[string]any{"for": "30m"}); isError || fake.mutedID != "" || fake.snoozedUntil.IsZero() {
+		t.Fatalf("a self-snooze = %q (error %v, target %q, until %v), want a snooze of no named target", text, isError, fake.mutedID, fake.snoozedUntil)
+	}
+}
+
 func (f *fakeSessionCommands) Tasks(_ string, opts sessioncmd.TaskListOptions) (sessioncmd.TaskList, error) {
 	f.taskListOpts = opts
 	return sessioncmd.TaskList{Tasks: f.tasks, Matched: len(f.tasks), Returned: len(f.tasks)}, f.err

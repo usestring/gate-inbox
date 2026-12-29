@@ -194,9 +194,11 @@ type muteSessionArgs struct {
 // snoozeSessionArgs is mute_session's input while the Timed snooze
 // experiment is on: muteSessionArgs plus the two ways of giving a snooze an
 // end. Off, the tool is registered over muteSessionArgs, so its schema
-// offers no snooze at all.
+// offers no snooze at all. On, session_id may be left out: a session snoozes
+// itself, which sessioncmd.Sessions.Snooze keeps short and subordinate to the
+// user's own mute.
 type snoozeSessionArgs struct {
-	SessionID string `json:"session_id" jsonschema:"from list_sessions"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"from list_sessions; omit to snooze yourself"`
 	Muted     *bool  `json:"muted,omitempty" jsonschema:"false puts it back in the queue; defaults to true"`
 	For       string `json:"for,omitempty" jsonschema:"snooze length, such as 90m, 4h or 2d; give this or until, not both, and neither with muted false"`
 	Until     string `json:"until,omitempty" jsonschema:"snooze end: 15:04, 2006-01-02, 2006-01-02 15:04 or RFC3339, local time unless it carries a zone"`
@@ -1537,7 +1539,9 @@ func Run(ctx context.Context, configDir, sessionID, version string, extensions [
 // muteSessionSnoozeAbout adds while the Timed snooze experiment is on.
 const muteSessionAbout = "Keep a session out of the user's triage queue until it is unmuted, or put it back with muted false; its row stays listed, reading muted. "
 
-const muteSessionSnoozeAbout = "Pass for or until to snooze instead: a mute that ends on its own, or early when the session stops on a dialog or errors. "
+const muteSessionSnoozeAbout = "Pass for or until to snooze instead: a mute that ends on its own, or early when the session stops on a dialog or errors. " +
+	"Omit session_id to snooze yourself (for or until, at most 24h) while you wait on something that needs nothing from the user, such as CI, a timer or a long job; " +
+	"never when you have a question, a result for them to read or a blocker. A message from the user lifts it, and you cannot change a mute they set. "
 
 const muteSessionUse = "Use it for a session the user has said is not theirs to act on right now, such as a long background job, not for one merely finished. " +
 	"The flag is the user's own; do not mute a session they are waiting on."

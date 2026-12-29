@@ -20,6 +20,10 @@ import (
 // It reaches the same field the board's mute key writes, from the other
 // side: an agent or a script marks a session without a manager running, and
 // the manager's next poll picks the flag up like any other row change.
+//
+// With the Timed snooze experiment on, a session aimed at itself may only
+// lift a snooze it set itself (see muteTarget); a mute with no end is
+// refused.
 func (s *Sessions) Mute(sessionID, targetID string, muted bool) (mutedSession Session, err error) {
 	defer start("sessioncmd.mute", sessionAttr(targetID)).done(&err)
 	runtime, err := s.open()
@@ -27,15 +31,25 @@ func (s *Sessions) Mute(sessionID, targetID string, muted bool) (mutedSession Se
 		return Session{}, err
 	}
 	defer runtime.store.Close()
-	if _, err := runtime.caller(sessionID); err != nil {
-		return Session{}, err
-	}
-	target, err := runtime.mutable(targetID)
+	caller, err := runtime.caller(sessionID)
 	if err != nil {
 		return Session{}, err
 	}
-	if err := runtime.store.SetMuted(target.ID, muted); err != nil {
+	target, self, err := runtime.muteTarget(caller, targetID)
+	if err != nil {
 		return Session{}, err
+	}
+	switch {
+	case self && muted:
+		return Session{}, ErrSelfMuteOpenEnded
+	case self:
+		if err := runtime.store.LiftSelfSnooze(target.ID); err != nil {
+			return Session{}, err
+		}
+	default:
+		if err := runtime.store.SetMuted(target.ID, muted); err != nil {
+			return Session{}, err
+		}
 	}
 	target.Muted, target.MutedUntil = muted, time.Time{}
 	return runtime.currentInfo(target, target.ID == sessionID), nil
@@ -47,7 +61,9 @@ func (s *Sessions) Mute(sessionID, targetID string, muted bool) (mutedSession Se
 // did not when they set it aside. A finished turn does not lift it: sitting
 // out the turns in between is what a snooze is for. It replaces whatever
 // mute or snooze the session already has. It is the Timed snooze
-// experiment, and refuses while that is off.
+// experiment, and refuses while that is off. A session aimed at itself sets
+// a self-snooze instead, of at most MaxSelfSnooze, which may replace only a
+// snooze of its own (see muteTarget).
 func (s *Sessions) Snooze(sessionID, targetID string, until time.Time) (snoozed Session, err error) {
 	defer start("sessioncmd.snooze", sessionAttr(targetID)).done(&err)
 	runtime, err := s.open()
@@ -61,18 +77,58 @@ func (s *Sessions) Snooze(sessionID, targetID string, until time.Time) (snoozed 
 	if !until.After(time.Now()) {
 		return Session{}, fmt.Errorf("a snooze has to end in the future, and %s has passed", until.Format(time.RFC3339))
 	}
-	if _, err := runtime.caller(sessionID); err != nil {
-		return Session{}, err
-	}
-	target, err := runtime.mutable(targetID)
+	caller, err := runtime.caller(sessionID)
 	if err != nil {
 		return Session{}, err
 	}
-	if err := runtime.store.SetSnoozed(target.ID, until); err != nil {
+	target, self, err := runtime.muteTarget(caller, targetID)
+	if err != nil {
+		return Session{}, err
+	}
+	if self {
+		if time.Until(until) > MaxSelfSnooze {
+			return Session{}, ErrSelfSnoozeTooLong
+		}
+		err = runtime.store.SetSelfSnoozed(target.ID, until)
+	} else {
+		err = runtime.store.SetSnoozed(target.ID, until)
+	}
+	if err != nil {
 		return Session{}, err
 	}
 	target.Muted, target.MutedUntil = true, until
 	return runtime.currentInfo(target, target.ID == sessionID), nil
+}
+
+// MaxSelfSnooze is the longest a session may snooze itself for. A session
+// that needs longer than a day without the operator should be asked about,
+// not hidden.
+const MaxSelfSnooze = 24 * time.Hour
+
+// ErrSelfMuteOpenEnded refuses a session's mute of itself with no end.
+var ErrSelfMuteOpenEnded = errors.New("a session can only snooze itself, not mute itself for good: pass for (such as 30m) or until, at most 24h ahead")
+
+// ErrSelfSnoozeTooLong refuses a self-snooze that ends more than
+// MaxSelfSnooze from now.
+var ErrSelfSnoozeTooLong = errors.New("a session can snooze itself for at most 24h: pass a shorter for or an earlier until")
+
+// muteTarget resolves the session a mute is aimed at, and whether that is
+// the caller itself. While the Timed snooze experiment is on, a session
+// mutes itself by naming no target, or its own id; that is a self-snooze,
+// which has to end, may only touch a snooze the session set itself, and is
+// lifted as soon as the operator hands the session something (see
+// store.SetSelfSnoozed). With the experiment off a session's own id is a
+// target like any other, as it always was, and an empty one is refused.
+func (r *runtime) muteTarget(caller store.Session, targetID string) (store.Session, bool, error) {
+	enabled := r.store.SnoozeEnabled()
+	if enabled && strings.TrimSpace(targetID) == "" {
+		return caller, true, nil
+	}
+	target, err := r.mutable(targetID)
+	if err != nil {
+		return store.Session{}, false, err
+	}
+	return target, enabled && target.ID == caller.ID, nil
 }
 
 // SnoozeEnabled reports whether the Timed snooze experiment is on, which is

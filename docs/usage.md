@@ -151,6 +151,8 @@ The row says when it comes back: `muted until 14:30` today, `muted until Thu 09:
 
 The end is stored on the session, so a snooze survives a restart. The board checks it on its ordinary poll pass, with no timer per session, which also means a snooze only lifts while a board is running: one whose time came while the board was closed lifts on the first pass after it is opened.
 
+With Timed snooze on, a session can also snooze itself while it waits on something that needs nothing from you, such as CI, a timer or a long job: `mute_session` with no `session_id` (or its own), or `gate-inbox mute --for <duration>` with no id from its shell. A session's snooze of itself has to end: it needs `for` or `until`, at most 24 hours ahead, and an open-ended mute of itself is refused. It may extend, shorten or lift a snooze it set itself, but never touch a mute or snooze that you, or another session, put on it; those calls are refused and your mute stays as it was. Besides the usual early ends (a question, a permission dialog, an error), it also lifts as soon as you hand the session something: a prompt from the board, a key into its pane, or `send --as-human`, so its reply is not hidden from you. Messages from other sessions, extensions and Gate Inbox itself do not lift it. Your own keys (`ctrl+m`, `alt+.`, `alt+m`) unmute it as they do any mute, and a mute you set over it is yours from then on. Sessions cannot snooze themselves until the board has applied its state database migration 14.
+
 If Claude Code is waiting on a question, select its row to read the question and choices in the
 preview. Open the session to answer.
 

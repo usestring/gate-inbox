@@ -64,6 +64,7 @@ func TestSandboxPlanInheritsClaudeSettingsAndDeniesTheKeyDir(t *testing.T) {
 		"network":{"allowedDomains":["proxy.golang.org","github.com"],"allowUnixSockets":["/var/run/docker.sock","/tmp/tmux-1000/default","/x/tmux-1000"]},
 		"filesystem":{"allowWrite":["../worktrees","//opt/out"],"denyWrite":["./secrets"]}}}`)
 	writeSettings(t, filepath.Join(f.project, ".claude", "settings.local.json"), `{"sandbox":{"filesystem":{"allowRead":["`+f.in.KeyDir+`/caller.key","/srv"]}}}`)
+	trustFolder(t, f.in.Home, f.in.Cwd)
 
 	plan := BuildSandboxPlan(f.in)
 	if plan.Mode != SandboxOn || plan.Config == nil {
@@ -162,6 +163,7 @@ func TestSandboxPlanInheritsWebFetchHosts(t *testing.T) {
 		"deny":["WebFetch(domain:blocked.example)"]}}`)
 	writeSettings(t, filepath.Join(f.project, ".claude", "settings.json"), `{"sandbox":{"network":{"allowedDomains":["github.com"]}},
 		"permissions":{"allow":["WebFetch(domain:*.npmjs.org)"]}}`)
+	trustFolder(t, f.in.Home, f.in.Cwd)
 	plan := BuildSandboxPlan(f.in)
 	if plan.Mode != SandboxOn || plan.Config == nil {
 		t.Fatalf("plan = %+v", plan)

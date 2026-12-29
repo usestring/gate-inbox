@@ -30,7 +30,7 @@ func names(s Servers) []string {
 func noEnv(string) (string, bool) { return "", false }
 
 // The servers are the user's, the nearest project entry's (local scope) and
-// an approved .mcp.json's, less the skipped and disabled ones; a name in
+// an approved .mcp.json's in a trusted folder, less the skipped and disabled ones; a name in
 // several scopes takes local, then user, then project. The local scope is
 // the repository root's entry, as Claude Code keys it.
 func TestReadMergesClaudeCodeScopes(t *testing.T) {
@@ -48,7 +48,8 @@ func TestReadMergesClaudeCodeScopes(t *testing.T) {
 	      "mcpServers": {"localonly": {"command": "local"}},
 	      "disabledMcpServers": ["off"],
 	      "enabledMcpjsonServers": ["proj"]
-	    }
+	    },
+	    "`+dir+`": {"hasTrustDialogAccepted": true}
 	  }
 	}`)
 	write(t, filepath.Join(repo, ".mcp.json"), `{"mcpServers": {
@@ -77,6 +78,7 @@ func TestReadHonoursProjectApproval(t *testing.T) {
 	write(t, filepath.Join(home, ".claude", "settings.json"), `{"enableAllProjectMcpServers": true}`)
 	write(t, filepath.Join(dir, ".claude", "settings.local.json"), `{"disabledMcpjsonServers": ["b"]}`)
 	write(t, filepath.Join(dir, ".mcp.json"), `{"mcpServers": {"a": {"command": "a"}, "b": {"command": "b"}}}`)
+	write(t, filepath.Join(home, ".claude.json"), `{"projects": {"`+dir+`": {"hasTrustDialogAccepted": true}}}`)
 	got, err := Read(home, dir, nil, noEnv)
 	if err != nil {
 		t.Fatal(err)

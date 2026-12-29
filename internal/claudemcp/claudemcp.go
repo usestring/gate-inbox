@@ -25,6 +25,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/usestring/gate-inbox/internal/claudetrust"
 )
 
 // Servers are mcpServers entries by name, each in the shape Claude Code
@@ -85,6 +87,12 @@ func Read(home, dir string, skip []string, lookup func(string) (string, bool)) (
 	}
 	for name, entry := range user.MCPServers {
 		add(name, entry)
+	}
+	// A repository's .mcp.json runs commands of the repository's choosing,
+	// so Claude Code starts none of its servers before the folder is
+	// trusted, whatever approved them.
+	if !claudetrust.Folder(filepath.Join(home, ".claude.json"), dir) {
+		return out, nil
 	}
 	// The nearest .mcp.json wins over one further up.
 	for d := dir; ; d = filepath.Dir(d) {

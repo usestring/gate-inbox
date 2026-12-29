@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/usestring/gate-inbox/internal/claudetrust"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/parentseal"
@@ -161,9 +162,28 @@ type claudeSandbox struct {
 }
 
 // settingsFile is one Claude settings file and the directory its relative
-// sandbox paths are read against.
+// sandbox paths are read against. untrusted marks a repository's own file in
+// a folder Claude Code does not trust yet, which may only tighten.
 type settingsFile struct {
 	path, base string
+	untrusted  bool
+}
+
+// restrictOnly drops what in s would widen the sandbox, keeping its denials
+// and any switch it turns toward stricter.
+func restrictOnly(s *claudeSandbox) {
+	off := func(b *bool) *bool {
+		if b != nil && *b {
+			return nil
+		}
+		return b
+	}
+	s.EnableWeakerNestedSandbox = off(s.EnableWeakerNestedSandbox)
+	s.EnableWeakerNetworkIsolation = off(s.EnableWeakerNetworkIsolation)
+	s.Network.AllowLocalBinding = off(s.Network.AllowLocalBinding)
+	s.Network.AllowAllUnixSockets = off(s.Network.AllowAllUnixSockets)
+	s.Network.AllowedDomains, s.Network.AllowUnixSockets = nil, nil
+	s.Filesystem.AllowWrite, s.Filesystem.AllowRead = nil, nil
 }
 
 // BuildSandboxPlan is the plan for one pi session. It never fails: anything it
@@ -197,6 +217,9 @@ func BuildSandboxPlan(in SandboxInput) Plan {
 		}
 		if s == nil {
 			continue
+		}
+		if file.untrusted {
+			restrictOnly(s)
 		}
 		resolve := func(paths []string) []string { return resolvePaths(paths, file.base, in.Home) }
 		cfg.Network.AllowedDomains = append(cfg.Network.AllowedDomains, s.Network.AllowedDomains...)
@@ -252,8 +275,9 @@ func unavailable(reason string) Plan {
 func claudeSettingsFiles(in SandboxInput) []settingsFile {
 	files := []settingsFile{{path: filepath.Join(in.ClaudeHome, "settings.json"), base: in.ClaudeHome}}
 	if project := projectRoot(in.Cwd, in.Home); project != "" {
+		untrusted := !claudetrust.Folder(claudetrust.StatePath(in.ClaudeHome, in.Home), in.Cwd)
 		for _, name := range []string{"settings.json", "settings.local.json"} {
-			files = append(files, settingsFile{path: filepath.Join(project, ".claude", name), base: project})
+			files = append(files, settingsFile{path: filepath.Join(project, ".claude", name), base: project, untrusted: untrusted})
 		}
 	}
 	for _, path := range in.ManagedFiles {

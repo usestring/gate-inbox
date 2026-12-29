@@ -1025,9 +1025,14 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		if err := manager.SetSessionStatusLine(id, statusLine); err != nil {
 			logging.Warn("could not write the session's status line; launching without it", "session", id, logging.Err(err))
 		}
+		// Every launch, both ways: a file written before the default, or
+		// under the other setting, is brought to the tool's horizontal_scroll.
+		if err := manager.SetSessionHorizontalScroll(id, tool.HorizontalScroll); err != nil {
+			return "", nil, err
+		}
 	}
 	settingsPath := manager.LaunchSettingsPath(id)
-	if !write && id != "" && (skip && tool.SkipPermissionsFlag != "" || statusLine != "") {
+	if !write && id != "" && (skip && tool.SkipPermissionsFlag != "" || statusLine != "" || tool.HorizontalScroll) {
 		settingsPath = manager.SessionSettingsPath(id)
 	}
 	if id != "" {

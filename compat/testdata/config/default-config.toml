@@ -247,6 +247,12 @@ trust_store = "claude"
 # compact_window = { urgent = 600000, high = 300000 }
 # default_compact_window = 400000
 compact_downgrade_delay = "10m"
+# Wide tables and code blocks wrap in fullscreen rather than scroll sideways:
+# every session launches with CLAUDE_CODE_HORIZONTAL_SCROLL=0 (claude 2.1.354).
+# true keeps claude's sideways scrolling, or whatever your own settings.json
+# says, from each session's next launch.
+#
+# horizontal_scroll = true
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model
 # overrides the operator's settings.json default: picking "opus" for someone

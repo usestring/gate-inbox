@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,18 +78,27 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	// restores its endpoint, and the poller restores its window.
 	previous, _ := m.readSessionSettings(id)
 	window := compactWindow(previous)
-	env, _ := previous["env"].(map[string]any)
 	consent := skipConsent(previous)
 	statusLine := previous[statusLineKey]
 	grants = append(slices.Clone(grants), m.StandingGrants()...)
-	if len(grants) == 0 && window == 0 && len(env) == 0 && !consent && statusLine == nil {
-		return path, removeIfExists(path)
-	}
 	settings, err := m.hookSettings()
 	if err != nil {
 		return "", err
 	}
+	// A file already written keeps its own env whole, a variable it took
+	// out of the shared defaults included (SetSessionHorizontalScroll); a new
+	// one starts on the shared defaults.
+	shared, _ := settings["env"].(map[string]any)
+	env := shared
+	if previous != nil {
+		env, _ = previous["env"].(map[string]any)
+	}
+	ownEnv := !reflect.DeepEqual(nonNil(env), nonNil(shared))
+	if len(grants) == 0 && window == 0 && !ownEnv && !consent && statusLine == nil {
+		return path, removeIfExists(path)
+	}
 	grant.Apply(settings, grants)
+	delete(settings, "env")
 	if len(env) > 0 {
 		settings["env"] = env
 	}
@@ -160,6 +170,81 @@ func (m *Manager) SetSessionEnv(id, key, value string) error {
 		}
 	}
 	return writeSettings(m.dir, path, settings)
+}
+
+// HorizontalScrollEnv is Claude Code's switch (2.1.354 on) for scrolling
+// wide tables and code blocks sideways in fullscreen; "0" wraps them
+// instead. The shared settings file sets it to "0", so every session wraps
+// by default, and a --settings file's env outranks the operator's own
+// settings.json and the project's. A tool with horizontal_scroll set takes
+// the variable out of the session's own file (SetSessionHorizontalScroll),
+// leaving Claude Code's default and the operator's own settings in charge.
+const HorizontalScrollEnv = "CLAUDE_CODE_HORIZONTAL_SCROLL"
+
+// horizontalScrollOff is HorizontalScrollEnv's value in the shared file.
+const horizontalScrollOff = "0"
+
+// SetSessionHorizontalScroll gives id's next launch the tool's
+// horizontal_scroll setting. On, the session's own file, made when it had
+// none, carries no HorizontalScrollEnv. Off, a session with its own file
+// gets the shared default back in it, and one without stays on the shared
+// file, which already carries it; a file left with nothing of its own is
+// removed. Unchanged, it writes nothing.
+func (m *Manager) SetSessionHorizontalScroll(id string, on bool) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	path := m.SessionSettingsPath(id)
+	settings, err := m.readSessionSettings(id)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		if !on {
+			return nil
+		}
+		if settings, err = m.hookSettings(); err != nil {
+			return err
+		}
+		grant.Apply(settings, m.StandingGrants())
+	}
+	env, _ := settings["env"].(map[string]any)
+	current, set := env[HorizontalScrollEnv]
+	if on {
+		if !set {
+			return nil
+		}
+		delete(env, HorizontalScrollEnv)
+		if len(env) == 0 {
+			delete(settings, "env")
+		}
+		return writeSettings(m.dir, path, settings)
+	}
+	if current == horizontalScrollOff {
+		return nil
+	}
+	if env == nil {
+		env = map[string]any{}
+	}
+	env[HorizontalScrollEnv] = horizontalScrollOff
+	settings["env"] = env
+	bare, err := m.carriesNothing(settings)
+	if err != nil {
+		return err
+	}
+	if bare {
+		return removeIfExists(path)
+	}
+	return writeSettings(m.dir, path, settings)
+}
+
+// nonNil is env, or an empty map in its place, so a file with no env and a
+// shared file with an empty one compare equal.
+func nonNil(env map[string]any) map[string]any {
+	if env == nil {
+		return map[string]any{}
+	}
+	return env
 }
 
 // skipConsentKey is the Claude Code setting that records consent to Bypass

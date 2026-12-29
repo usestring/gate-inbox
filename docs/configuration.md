@@ -216,6 +216,15 @@ On macOS, with the **Memory guard** experiment on (Settings → Experimental, of
 
 The generated file also carries a `[tools.terminal]` block. That one is the shell `T` opens, not an agent CLI: an empty `command` leaves the pane on `$SHELL`, and setting one opens a different shell. `shell = true` is what marks it — never the name — so the tool pickers skip it and the keys that write into a pane refuse it (see [Terminal tabs](usage.md#terminal-tabs)). Any block can carry the flag, and a `[tools.terminal]` block already in your own config keeps whatever it already means.
 
+Wide tables and code blocks in a Claude Code session wrap in fullscreen rather than scroll sideways. Every Claude launch (new, resume, revive, fork, a child, with or without a provider) carries `CLAUDE_CODE_HORIZONTAL_SCROLL=0` (Claude Code 2.1.354 or later) in the `env` block of its `--settings` file, the shared one or the session's own. That file outranks your `~/.claude/settings.json`, the project's settings files and your shell's environment; only managed settings beat it. To keep sideways scrolling, set `horizontal_scroll = true` in the tool's block, or run `gate-inbox config set tools.claude.horizontal_scroll true`:
+
+```toml
+[tools.claude]
+horizontal_scroll = true
+```
+
+Each session then launches on a settings file of its own that leaves the variable out, so Claude Code's own default and your own settings decide. The setting applies from a session's next launch; a running session keeps what it started with until you revive or restart it. Other CLIs never get the variable.
+
 Add any CLI tool as a `[tools.<name>]` block:
 
 ```toml

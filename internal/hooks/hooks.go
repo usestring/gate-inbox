@@ -100,6 +100,7 @@ type settingsFile struct {
 	Hooks       map[string][]hookMatcher `json:"hooks,omitempty"`
 	Permissions *permissionRules         `json:"permissions,omitempty"`
 	Sandbox     *sandboxSettings         `json:"sandbox,omitempty"`
+	Env         map[string]string        `json:"env,omitempty"`
 }
 
 type permissionRules struct {
@@ -449,10 +450,12 @@ func launchHooks() map[string][]hookMatcher {
 }
 
 // settingsContent is the --settings file a launch carries: only what a
-// plugin cannot, the key-dir denials. The hooks travel in the plugin.
+// plugin cannot, the key-dir denials and the environment defaults. The hooks
+// travel in the plugin.
 func settingsContent(keyDir string) ([]byte, error) {
 	var content settingsFile
 	content.Permissions, content.Sandbox = KeyDirDenials(keyDir)
+	content.Env = map[string]string{HorizontalScrollEnv: horizontalScrollOff}
 	return json.MarshalIndent(content, "", "  ")
 }
 

@@ -141,3 +141,21 @@ func TestACompactRailKeepsTheCursorsWorkFolded(t *testing.T) {
 		t.Fatal("a wide rail stopped opening the cursor's work")
 	}
 }
+
+// A phone with its keyboard down is tall but still a phone: the machine
+// panel stays one line, and the rows the gauges would take go to sessions.
+func TestATallPhoneKeepsTheMachineToOneLine(t *testing.T) {
+	m := undecidedFleet(t, 40, phoneCols, 46)
+	frame := ansi.Strip(m.frame())
+	if strings.Contains(frame, "computer") || strings.Contains(frame, "swap") {
+		t.Fatalf("the full machine dock is on a phone:\n%s", frame)
+	}
+	if !strings.Contains(frame, "cpu 88% · mem 75%") {
+		t.Fatalf("the one-line machine reading is missing:\n%s", frame)
+	}
+
+	desk := undecidedFleet(t, 40, 200, 46)
+	if !strings.Contains(ansi.Strip(desk.frame()), "swap") {
+		t.Error("a desk lost the full machine dock")
+	}
+}

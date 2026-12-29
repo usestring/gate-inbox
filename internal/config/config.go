@@ -199,6 +199,12 @@ type Tool struct {
 	// claude-hooks tools carry it, as envname.EffortHold, which the board's
 	// plugin reads.
 	HoldEffort *bool `toml:"hold_effort"`
+	// HorizontalScroll keeps Claude Code's sideways scrolling of wide tables
+	// and code blocks in fullscreen. Left false, the default, every session
+	// launches with CLAUDE_CODE_HORIZONTAL_SCROLL=0 in its --settings env, so
+	// they wrap instead; true leaves the variable to Claude Code and the
+	// operator's own settings. Only claude-hooks tools carry it.
+	HorizontalScroll bool `toml:"horizontal_scroll"`
 	// Provider is the [providers.<name>] profile a session of this tool runs
 	// on when its launch names none. "none", like leaving it empty, launches
 	// on the CLI's own login; an operator writes provider = "" in their own
@@ -2291,6 +2297,12 @@ trust_store = "claude"
 # compact_window = { urgent = 600000, high = 300000 }
 # default_compact_window = 400000
 compact_downgrade_delay = "10m"
+# Wide tables and code blocks wrap in fullscreen rather than scroll sideways:
+# every session launches with CLAUDE_CODE_HORIZONTAL_SCROLL=0 (claude 2.1.354).
+# true keeps claude's sideways scrolling, or whatever your own settings.json
+# says, from each session's next launch.
+#
+# horizontal_scroll = true
 # claude has no command that prints these; they are the documented aliases.
 # The 1M-context variants sit beside the bare ones because an explicit --model
 # overrides the operator's settings.json default: picking "opus" for someone

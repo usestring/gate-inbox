@@ -148,8 +148,8 @@ func TestSettingsDenyTheKeyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key := range parsed {
-		if key != "permissions" && key != "sandbox" {
-			t.Fatalf("settings carry %q; only the key-dir denials belong there, the hooks ride the plugin", key)
+		if key != "permissions" && key != "sandbox" && key != "env" {
+			t.Fatalf("settings carry %q; only the key-dir denials and the env defaults belong there, the hooks ride the plugin", key)
 		}
 	}
 	var rules struct {

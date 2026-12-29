@@ -12,6 +12,9 @@
         "<scratch>/gihome/channel-keys"
       ]
     }
+  },
+  "env": {
+    "CLAUDE_CODE_HORIZONTAL_SCROLL": "0"
   }
 }
 === hooks/gate-inbox-claude-delegation-<stamp>.md

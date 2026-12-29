@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -231,6 +232,10 @@ func postCompactCommand() string {
 // single-argument limit, and every sandboxed command in every session
 // dies with E2BIG before the shell starts.
 //
+// Each git leads with gitroot.SafeBare (the one inside foreach inherits it
+// from git's environment), so a bare repository's files in the session's
+// directory are not taken for its repository.
+//
 // Pruning only drops records whose gitdir file is already gone, so it
 // never touches a live worktree or anything uncommitted. Failures are
 // swallowed and the command always exits 0: teardown must not block on a
@@ -238,8 +243,8 @@ func postCompactCommand() string {
 // normal, not an error.
 func sessionEndCommand() string {
 	return statusFileVar + `[ -z "$f" ] || rm -f "$f" "$f` + AttestPendingSuffix + `" "$f` + SandboxStaleSuffix + `"; ` +
-		`git rev-parse --git-dir >/dev/null 2>&1 && { git worktree prune >/dev/null 2>&1; ` +
-		`git submodule --quiet foreach --recursive 'git worktree prune >/dev/null 2>&1 || true' >/dev/null 2>&1; }; ` +
+		`git -c ` + gitroot.SafeBare + ` rev-parse --git-dir >/dev/null 2>&1 && { git -c ` + gitroot.SafeBare + ` worktree prune >/dev/null 2>&1; ` +
+		`git -c ` + gitroot.SafeBare + ` submodule --quiet foreach --recursive 'git worktree prune >/dev/null 2>&1 || true' >/dev/null 2>&1; }; ` +
 		`exit 0`
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/grant"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -759,7 +760,7 @@ func lineFilter(w []string) bool {
 var defaultBranch = func(dir, remote string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD")
+	cmd := exec.CommandContext(ctx, "git", gitroot.Args("--no-replace-objects", "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD")...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

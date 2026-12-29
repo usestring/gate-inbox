@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/usestring/gate-inbox/extension/gitroot"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/status"
@@ -387,7 +388,7 @@ func nextStepGit(dir string, args ...string) (string, bool) {
 	defer cancel()
 	// status refreshes the index when it can, and the lock it takes for that
 	// would fail a git command the agent runs at the same moment.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", gitroot.Args(append([]string{"--no-optional-locks"}, args...)...)...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return string(out), err == nil

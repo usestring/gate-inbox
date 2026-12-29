@@ -40,7 +40,9 @@ func (m *Model) replyBarSession() (store.Session, bool) {
 	if m.mode != modeList || !m.phoneKeys() || len(m.snips.Snippets) == 0 {
 		return store.Session{}, false
 	}
-	if _, asking := m.askCardDialog(); asking {
+	// A session holding any dialog is answered on the dialog, by the card or
+	// in its pane: a sentence typed onto one would land in its choices.
+	if _, _, asking := m.askCardSession(); asking {
 		return store.Session{}, false
 	}
 	entry, ok := m.selectedRow()

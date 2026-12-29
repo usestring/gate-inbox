@@ -89,3 +89,13 @@ func TestATapOnAnotherReplyReArms(t *testing.T) {
 		t.Fatalf("armed %q, want the second reply", m.replyArm.key)
 	}
 }
+
+// A session holding a dialog is answered on the dialog, never with a sentence
+// typed over its choices.
+func TestADialogTakesTheReplyBarsPlace(t *testing.T) {
+	m, _ := askingPhone(t)
+	writeSnippets(t, m, []snippets.Snippet{{Key: "y", Label: "yes", Text: "yes please"}})
+	if frame := ansi.Strip(m.frame()); strings.Contains(frame, "reply yes") {
+		t.Fatalf("a session on a dialog was offered replies:\n%s", frame)
+	}
+}

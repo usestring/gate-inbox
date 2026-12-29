@@ -194,6 +194,7 @@ type railHitMap struct {
 	sessions []string
 	reviews  map[int]string
 	quotas   map[int]string
+	choices  map[int]int
 	covered  []railHitCover
 }
 
@@ -215,7 +216,14 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	costs := make(map[int]bool)
 	sessions := make([]string, len(rows))
 	var reviews, quotas map[int]string
+	var choices map[int]int
 	for i, row := range rows {
+		if row.choice > 0 {
+			if choices == nil {
+				choices = make(map[int]int)
+			}
+			choices[i] = row.choice
+		}
 		if row.quota != "" {
 			if quotas == nil {
 				quotas = make(map[int]string)
@@ -240,7 +248,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas, choices: choices}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -407,6 +415,9 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 		}
 		if key := m.railHit.quotaAt(click.X, rowY); key != "" {
 			return m.touchQuotaGraph(key), true
+		}
+		if n := m.railHit.choices[rowY]; n > 0 && m.mode == modeList && m.railHit.contains(click.X, rowY) {
+			return m.tapAskChoice(n), true
 		}
 		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
 			m.costOpen = !m.costOpen

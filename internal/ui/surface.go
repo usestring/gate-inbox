@@ -458,6 +458,9 @@ type contentLine struct {
 	// quota is the route quota row a hover or click over this row opens the
 	// graph of: see quotagraph.go.
 	quota string
+	// choice is the 1-based dialog choice a tap on this row of the ask card
+	// arms and answers: see askcard.go.
+	choice int
 }
 
 // paintContent paints a content column, leaving raw rows unfilled. A frame

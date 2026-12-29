@@ -991,15 +991,18 @@ type Model struct {
 	launchFix      launchFix
 	// install is the setup-dialog install still running in a shell tab,
 	// nil when none is.
-	install          *pendingInstall
-	rename           renameTarget
-	fork             forkState
-	migrate          migrateState
-	limitSwitch      limitSwitchState
-	limitSwitchSeen  map[string]limitSeen
-	account          accountState
-	restartWith      restartWithState
-	quick            quickState
+	install         *pendingInstall
+	rename          renameTarget
+	fork            forkState
+	migrate         migrateState
+	limitSwitch     limitSwitchState
+	limitSwitchSeen map[string]limitSeen
+	account         accountState
+	restartWith     restartWithState
+	quick           quickState
+	// askArm is the ask card's choice tapped once and waiting for the tap
+	// that answers it: see askcard.go.
+	askArm           askArm
 	latestSubmission submissionRescind
 	// landings are the answers waiting to be seen reaching their sessions,
 	// by session, and landingGen numbers them. landingLocator finds the
@@ -3709,6 +3712,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// about it the same way it hears about a keystroke.
 		m.syncPollInput()
 		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
+
+	case askArmExpiredMsg:
+		// Repaint only: the card reads the arm's window itself.
+		return m, nil
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyReleases = msg.SupportsEventTypes() && msg.SupportsAllKeysAsEscapeCodes()

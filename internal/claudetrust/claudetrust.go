@@ -99,9 +99,22 @@ func candidates(dir string) []string {
 // a worktree back to; a bare repository, a submodule (whose git directory
 // sits under its superproject's modules) or anything git will not confirm is
 // no evidence.
+//
+// A .git file is a one-line claim any folder can make, an unpacked archive
+// included, so root counts as linked only when the repository agrees: its
+// git directory is <main>/.git/worktrees/<name>, and that entry's gitdir file
+// names root's own .git file. A folder pointing at a checkout's .git, or at
+// another worktree's entry, is no worktree of it.
 func MainCheckout(root string) string {
-	common := gitCommonDir(root)
+	gitDir, common := gitDirs(root)
 	if common == "" || filepath.Base(common) != ".git" {
+		return ""
+	}
+	if filepath.Dir(gitDir) != filepath.Join(common, "worktrees") {
+		return ""
+	}
+	back, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
+	if err != nil || resolve(strings.TrimSpace(string(back))) != resolve(filepath.Join(root, ".git")) {
 		return ""
 	}
 	main := filepath.Dir(common)
@@ -109,23 +122,30 @@ func MainCheckout(root string) string {
 	if err != nil || top == "" {
 		return ""
 	}
-	if resolved, err := filepath.EvalSymlinks(top); err == nil {
-		top = resolved
-	}
-	if filepath.Clean(top) != main {
+	if resolve(top) != main {
 		return ""
 	}
 	return main
 }
 
-func gitCommonDir(dir string) string {
-	out, err := exec.Command("git", gitroot.Args("-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")...).Output()
+// gitDirs is dir's own git directory and the one its worktrees share, both
+// absolute and resolved, or empty when git cannot say.
+func gitDirs(dir string) (gitDir, common string) {
+	out, err := exec.Command("git", gitroot.Args("-C", dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")...).Output()
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	common := strings.TrimSpace(string(out))
-	if resolved, err := filepath.EvalSymlinks(common); err == nil {
-		common = resolved
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 {
+		return "", ""
 	}
-	return common
+	return resolve(lines[0]), resolve(lines[1])
+}
+
+// resolve is path cleaned, with its symlinks followed when it exists.
+func resolve(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }

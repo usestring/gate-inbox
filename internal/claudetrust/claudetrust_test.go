@@ -30,6 +30,19 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// gitFile makes root/name a folder whose .git file points at gitDir.
+func gitFile(t *testing.T, root, name, gitDir string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // Record writes a Claude Code state file trusting dirs, as Claude Code
 // would after its dialog. Tests only: the package itself never writes one.
 func record(t *testing.T, path string, dirs ...string) {
@@ -58,6 +71,10 @@ func TestFolderFollowsClaudeCodesTrustRecord(t *testing.T) {
 	git(t, repo, "worktree", "add", "-q", "-b", "feature", linked)
 	clone := filepath.Join(root, "clone")
 	git(t, root, "clone", "-q", repo, clone)
+	// Folders whose .git file merely names the trusted repository: one
+	// points at its git directory, one at the linked worktree's entry.
+	claimsRepo := gitFile(t, root, "claims-repo", filepath.Join(repo, ".git"))
+	claimsEntry := gitFile(t, root, "claims-entry", filepath.Join(repo, ".git", "worktrees", "wt"))
 
 	// No record at all trusts nothing.
 	if Folder(state, repo) {
@@ -75,6 +92,9 @@ func TestFolderFollowsClaudeCodesTrustRecord(t *testing.T) {
 		{linked, true},
 		// A fresh clone is a folder of its own.
 		{clone, false},
+		// A .git file alone makes no folder a worktree of anything.
+		{claimsRepo, false},
+		{claimsEntry, false},
 		{"", false},
 		{"relative", false},
 	} {
@@ -114,7 +134,7 @@ func TestStatePathFollowsAMovedConfigDirectory(t *testing.T) {
 	// Claude Code moves the file whenever the variable is set, so naming
 	// the default directory explicitly still moves it inside.
 	t.Setenv("CLAUDE_CONFIG_DIR", "/h/.claude")
-	if got := StatePath("/h/.claude", "/h"); got != "/h/.claude/.claude.json" {
+	if got := StatePath("/h/.claude", "/h"); got != filepath.Join("/h", ".claude", ".claude.json") {
 		t.Errorf("explicit default = %q", got)
 	}
 }

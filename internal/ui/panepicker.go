@@ -59,11 +59,15 @@ func (m *Model) panePickMatches() []panePickEntry {
 			entries = append(entries, panePickEntry{sess: sess})
 			continue
 		}
-		if score, ok := fuzzyMetadataScore(sess, query); ok {
+		// Each term may match the row's fields fuzzily or its title
+		// literally, in any order.
+		q := search.ParseQuery(query)
+		fuzzy, score := fuzzyMetadataTerms(sess, q)
+		if fuzzy == q.Full() {
 			entries = append(entries, panePickEntry{sess: sess, score: score})
-		} else if search.Match(strings.ToLower(m.sessionSummary(sess)), strings.ToLower(query)) {
-			// A title hit carries no fuzzy score, so it ranks after every
-			// name, tool, group or status hit.
+		} else if fuzzy|q.Mask(strings.ToLower(m.sessionSummary(sess))) == q.Full() {
+			// A row that needs its title carries no fuzzy score, so it
+			// ranks after every row its name, tool, group or status matched.
 			entries = append(entries, panePickEntry{sess: sess})
 		}
 	}

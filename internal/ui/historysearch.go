@@ -255,7 +255,7 @@ func (m *Model) historySearchCmd() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		hits, ok, err := index.Search(query, historyHitLimit)
+		hits, ok, err := index.SearchTerms(query, historyHitLimit)
 		if !ok {
 			hits = nil
 		}
@@ -280,7 +280,8 @@ func (m *Model) applyHistorySearch(msg historySearchMsg) {
 }
 
 // historyHit is the row's transcript hit for the query on screen, if the
-// index has answered that query.
+// index has answered that query. Its Terms say which of the query's terms
+// the transcript holds; the rest may be on the row or its pane.
 func (m *Model) historyHit(sess store.Session) (search.Hit, bool) {
 	query := m.historyQueryText()
 	if query == "" || m.historyQuery != query || m.searchTitleOnly {
@@ -296,7 +297,7 @@ func (m *Model) matchedInHistory(sess store.Session) bool {
 	if _, ok := m.historyHit(sess); !ok {
 		return false
 	}
-	return !matchesSearch(sess, m.sessionSummary(sess), m.historyQueryText(), m.searchText[sess.ID])
+	return m.termsFound(sess, m.historyQueryText()).needsHistory()
 }
 
 // historyHitBadge wears the search field's glyph like the pane badge, names
@@ -341,23 +342,23 @@ func (a relevance) better(b relevance) bool {
 }
 
 func (m *Model) relevanceOf(sess store.Session, query string) relevance {
-	if m.matchesTitle(sess, query) {
+	// A row's tier is the furthest place it needed for its last term: one
+	// whose title holds every term is a title match, one that needed its
+	// pane for one word is a pane match, and so on.
+	src := m.termsFound(sess, query)
+	switch {
+	case src.title == src.full:
 		return relevance{tierTitle, 0}
-	}
-	if m.searchTitleOnly {
+	case m.searchTitleOnly:
 		return relevance{tierCarried, 0}
-	}
-	if matchesLiteralMetadata(sess, m.sessionSummary(sess), query) {
+	case src.title|src.metadata == src.full:
 		return relevance{tierMetadata, 0}
-	}
-	if score, matched := fuzzyMetadataScore(sess, query); matched {
-		return relevance{tierFuzzyMetadata, float64(score)}
-	}
-	if search.Match(m.searchText[sess.ID], query) {
+	case src.onRow() == src.full:
+		return relevance{tierFuzzyMetadata, float64(src.fuzzyScore)}
+	case src.onRow()|src.pane == src.full:
 		return relevance{tierPane, 0}
-	}
-	if hit, ok := m.historyHit(sess); ok {
-		return relevance{tierHistory, hit.Score}
+	case src.matched():
+		return relevance{tierHistory, src.hit.Score}
 	}
 	return relevance{tierCarried, 0}
 }

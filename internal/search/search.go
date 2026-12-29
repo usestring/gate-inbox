@@ -104,14 +104,15 @@ type Index struct {
 	// so one serves every session.
 	scratch [bloomBits / 64]uint64
 
-	// last is the previous query and its hits. A keystroke usually extends
-	// the query, and a session that lacks the shorter query cannot hold the
-	// longer one, so the next scan covers the hits alone. Refresh drops it:
-	// new text can make a fresh hit anywhere.
+	// last is the previous query's terms and, for each, the sessions that
+	// held it. A keystroke usually extends a term, and a session that lacks
+	// the shorter term cannot hold the longer one, so the next scan for that
+	// term covers its holders alone. Refresh drops it: new text can make a
+	// fresh hit anywhere.
 	lastMu sync.Mutex
 	last   struct {
-		query string
-		hits  map[string]bool
+		terms   []Term
+		holders []map[string]bool
 	}
 }
 
@@ -218,8 +219,14 @@ func (x *Index) Close() error {
 // Hit is one session the query was found in, and how strongly.
 type Hit struct {
 	Key string
+	// Terms is which of the query's terms (ParseQuery's order) the session's
+	// history holds. Search answers only sessions holding all of them;
+	// SearchTerms also answers those holding some, so the board can find the
+	// rest in a row's title or pane.
+	Terms Mask
 	// Count is how many times the query occurs in the session's text, up to
-	// maxHits, newest occurrences first when the cap bites.
+	// maxHitsPerBlock per block: for a query of several terms, the count of
+	// the scarcest one it holds.
 	Count int
 	// Score weights each occurrence by what wrote it and how recent it is:
 	// one the operator typed in the newest turn counts a full point, the
@@ -228,6 +235,13 @@ type Hit struct {
 	// the query outranks one that mentioned it once, a recent mention
 	// outranks an old one, and what the operator said outranks what a tool
 	// printed.
+	//
+	// A query of several terms scores each term that way, saturates each
+	// below a point, and combines them by their harmonic mean times their
+	// number, so the scarcest term bounds the sum and a word the session
+	// repeats all day cannot carry a rare one. Above that, a session holding
+	// every term in one turn outranks one that has them scattered, and one
+	// holding them as a phrase or nearly outranks both.
 	Score float64
 }
 
@@ -237,67 +251,106 @@ const (
 	// two hundred would, at a fraction of the scan.
 	maxHitsPerBlock = 16
 	recencyTurns    = 20.0
+	// proximityWindow is how far from an occurrence of the scarcest term the
+	// others are looked for, within its turn, when ranking how close
+	// together a session holds them.
+	proximityWindow = 4 << 10
+	// phraseSlack is how many bytes may separate two terms that still read
+	// as one phrase: a space, a hyphen, "a/b", "a, b".
+	phraseSlack = 3
+	// proximityAnchors bounds how many occurrences of the scarcest term are
+	// tried as the centre of that look.
+	proximityAnchors = 64
 )
 
-// Search is every board session whose history contains query, with
-// Wildcard standing for any run of characters, best first. ok is false when
-// the query is too short for the index, which is not an error: the caller
-// matches metadata alone, as it would with no index at all.
-//
-// The text was lowercased when the index read it and the query is lowercased
-// here, the same fold the board applies to pane text. Sessions are scanned
-// in parallel: the work is a substring search per session, and the sessions
-// are independent.
+// Search is every board session whose history holds every term of query
+// (see ParseQuery), in any order, best first. ok is false when no term is
+// long enough for the index, which is not an error: the caller matches
+// metadata alone, as it would with no index at all.
 func (x *Index) Search(query string, limit int) (hits []Hit, ok bool, err error) {
+	return x.search(query, limit, false)
+}
+
+// SearchTerms is Search, also answering the sessions that hold only some of
+// the terms, each with the terms it holds; those that hold all of them come
+// first. The board uses it to match a session whose title holds one word and
+// whose transcript holds another.
+func (x *Index) SearchTerms(query string, limit int) (hits []Hit, ok bool, err error) {
+	return x.search(query, limit, true)
+}
+
+// search scans every candidate session for every term. The text was
+// lowercased when the index read it and the query is lowercased here, the
+// same fold the board applies to pane text. Sessions and blocks are scanned
+// in parallel: the work is a substring search per block, and the blocks are
+// independent.
+func (x *Index) search(query string, limit int, partial bool) (hits []Hit, ok bool, err error) {
 	// The operator is waiting on this one with their hands on the keyboard,
 	// which is the whole reason it is a scan of memory rather than an index.
 	// What the span may say about the query is how long it was, never what it
 	// said: a filter is typed, and typing is the one thing that must not leave
 	// this machine.
 	scanned := 0
+	q := ParseQuery(query)
 	if tracing.Enabled() {
 		started := time.Now()
 		defer func() {
 			tracing.Record("search.query", started, time.Now(), err,
 				tracing.Attr{Key: "query.runes", Value: utf8.RuneCountInString(query)},
+				tracing.Attr{Key: "query.terms", Value: len(q.Terms)},
 				tracing.Attr{Key: "scanned", Value: scanned},
 				tracing.Attr{Key: "hits", Value: len(hits)},
 				tracing.Attr{Key: "answered", Value: ok})
 		}()
 	}
-	query = strings.ToLower(strings.TrimSpace(query))
-	if utf8.RuneCountInString(strings.ReplaceAll(query, Wildcard, "")) < MinQueryRunes {
+	if !q.Indexable() {
 		return nil, false, nil
 	}
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	parts := x.splitQuery(query)
+	terms := make([][]needle, len(q.Terms))
+	for i, t := range q.Terms {
+		terms[i] = x.splitQuery(t.Text)
+	}
 
-	// Narrowing: when the last query is a literal substring of this one,
-	// only its hits can hold this one.
-	candidates := x.sessions
+	// Narrowing, per term: when a term of the last query sits inside one of
+	// this query's terms, only the sessions that held it can hold this one.
+	candidates := make([]map[string]*session, len(q.Terms))
 	x.lastMu.Lock()
-	if x.last.hits != nil && x.last.query != "" && !strings.Contains(x.last.query, Wildcard) && strings.Contains(query, x.last.query) {
-		candidates = make(map[string]*session, len(x.last.hits))
-		for key := range x.last.hits {
-			if s, ok := x.sessions[key]; ok {
-				candidates[key] = s
+	for i, t := range q.Terms {
+		candidates[i] = x.sessions
+		for j, old := range x.last.terms {
+			if held := x.last.holders[j]; t.implies(old) && len(held) < len(candidates[i]) {
+				narrowed := make(map[string]*session, len(held))
+				for key := range held {
+					if s, ok := x.sessions[key]; ok {
+						narrowed[key] = s
+					}
+				}
+				candidates[i] = narrowed
 			}
 		}
 	}
 	x.lastMu.Unlock()
 	// After the narrowing, because narrowing is the optimisation and the
 	// number worth reporting is what this query actually had to read.
-	scanned = len(candidates)
+	seen := map[string]bool{}
+	for _, c := range candidates {
+		for key := range c {
+			seen[key] = true
+		}
+	}
+	scanned = len(seen)
 
 	// Work is handed out in chunks rather than sessions so one long session
-	// does not bound the query on a single core. A plain query may be split
-	// at any point as long as the pieces overlap by a needle's length; a
-	// wildcard query's segments must be found in order across the whole
-	// session, so it scans sessions whole. Each worker reports where it
-	// found the query, and the positions score the session afterwards.
+	// does not bound the query on a single core. A plain term may be split
+	// at any point as long as the pieces overlap by its length; a wildcard
+	// term's segments must be found in order across the whole session, so
+	// it scans sessions whole. Each worker reports where it found its term,
+	// and the positions score the session afterwards.
 	type job struct {
 		key  string
+		term int
 		text []byte
 		base int
 		// span is how much of text a match may start in: the block itself,
@@ -305,7 +358,7 @@ func (x *Index) Search(query string, limit int) (hits []Hit, ok bool, err error)
 		span int
 	}
 	jobs := make(chan job)
-	positions := map[string][]int{}
+	positions := map[string][][]int{}
 	var found sync.Mutex
 	var wg sync.WaitGroup
 	for i := 0; i < max(1, runtime.GOMAXPROCS(0)); i++ {
@@ -313,50 +366,73 @@ func (x *Index) Search(query string, limit int) (hits []Hit, ok bool, err error)
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				if at := occurrences(j.text, parts, j.span, j.base); len(at) > 0 {
+				if at := occurrences(j.text, terms[j.term], j.span, j.base); len(at) > 0 {
 					found.Lock()
-					positions[j.key] = append(positions[j.key], at...)
+					per := positions[j.key]
+					if per == nil {
+						per = make([][]int, len(terms))
+						positions[j.key] = per
+					}
+					per[j.term] = append(per[j.term], at...)
 					found.Unlock()
 				}
 			}
 		}()
 	}
-	overlap := len(parts[0].needle) - 1
-	for key, s := range candidates {
-		text := s.text
-		if len(parts) > 1 {
-			// Every segment must appear somewhere in the session; ordering
-			// is the scan's job.
-			if s.mayHoldAll(parts) {
-				jobs <- job{key, text, 0, len(text)}
+	for ti, parts := range terms {
+		overlap := len(parts[0].needle) - 1
+		for key, s := range candidates[ti] {
+			text := s.text
+			if len(parts) > 1 {
+				// Every segment must appear somewhere in the session; ordering
+				// is the scan's job.
+				if s.mayHoldAll(parts) {
+					jobs <- job{key, ti, text, 0, len(text)}
+				}
+				continue
 			}
-			continue
-		}
-		for i, at := 0, 0; at < len(text); i, at = i+1, at+blockBytes {
-			if s.blooms[i].mayHold(parts[0]) {
-				end := min(len(text), at+blockBytes+overlap)
-				jobs <- job{key, text[at:end], at, min(blockBytes, len(text)-at)}
+			for i, at := 0, 0; at < len(text); i, at = i+1, at+blockBytes {
+				if s.blooms[i].mayHold(parts[0]) {
+					end := min(len(text), at+blockBytes+overlap)
+					jobs <- job{key, ti, text[at:end], at, min(blockBytes, len(text)-at)}
+				}
 			}
 		}
 	}
 	close(jobs)
 	wg.Wait()
 
-	keys := make(map[string]bool, len(positions))
-	for key, at := range positions {
-		keys[key] = true
-		hits = append(hits, x.sessions[key].score(key, at))
+	full := q.Full()
+	holders := make([]map[string]bool, len(terms))
+	for i := range holders {
+		holders[i] = map[string]bool{}
+	}
+	for key, per := range positions {
+		var mask Mask
+		for i, at := range per {
+			if len(at) > 0 {
+				mask |= 1 << i
+				holders[i][key] = true
+			}
+		}
+		if !partial && mask != full {
+			continue
+		}
+		hits = append(hits, x.sessions[key].score(key, terms, per, mask, full))
 	}
 	sort.Slice(hits, func(i, j int) bool {
+		if fi, fj := hits[i].Terms == full, hits[j].Terms == full; fi != fj {
+			return fi
+		}
 		if hits[i].Score != hits[j].Score {
 			return hits[i].Score > hits[j].Score
 		}
 		return hits[i].Key < hits[j].Key
 	})
-	// Search calls can overlap; lastMu keeps a (query, hits) pair whole. A
-	// Refresh cannot overlap: it clears the cache under the write lock.
+	// Search calls can overlap; lastMu keeps a (terms, holders) pair whole.
+	// A Refresh cannot overlap: it clears the cache under the write lock.
 	x.lastMu.Lock()
-	x.last.query, x.last.hits = query, keys
+	x.last.terms, x.last.holders = q.Terms, holders
 	x.lastMu.Unlock()
 	if limit > 0 && len(hits) > limit {
 		hits = hits[:limit]
@@ -364,29 +440,15 @@ func (x *Index) Search(query string, limit int) (hits []Hit, ok bool, err error)
 	return hits, true, nil
 }
 
-// occurrences is where the query starts in text, as absolute offsets, for
-// starts inside the first span bytes. A single-segment query is found
-// directly; a wildcard query is found segment by segment in order, and its
+// occurrences is where the term starts in text, as absolute offsets, for
+// starts inside the first span bytes. A single-segment term is found
+// directly; a wildcard term is found segment by segment in order, and its
 // occurrence is where its first segment starts.
 func occurrences(text []byte, parts []needle, span, base int) []int {
 	var at []int
 	for from := 0; from < span && len(at) < maxHitsPerBlock; {
-		start := indexRare(text[from:], parts[0])
-		if start < 0 || from+start >= span {
-			break
-		}
-		start += from
-		pos := start + len(parts[0].needle)
-		matched := true
-		for _, part := range parts[1:] {
-			idx := indexRare(text[pos:], part)
-			if idx < 0 {
-				matched = false
-				break
-			}
-			pos += idx + len(part.needle)
-		}
-		if !matched {
+		start, _ := matchAt(text, parts, from)
+		if start < 0 || start >= span {
 			break
 		}
 		at = append(at, base+start)
@@ -395,15 +457,135 @@ func occurrences(text []byte, parts []needle, span, base int) []int {
 	return at
 }
 
-// score is a session's rank for its occurrences: each one weighted by how
-// many turns back from the session's newest text it sits.
-func (s *session) score(key string, at []int) Hit {
-	hit := Hit{Key: key, Count: len(at)}
+// matchAt is the first match of a term's segments, in order, starting at or
+// after from: where its first segment starts and its last one ends, or -1.
+func matchAt(text []byte, parts []needle, from int) (start, end int) {
+	idx := indexRare(text[from:], parts[0])
+	if idx < 0 {
+		return -1, -1
+	}
+	start = from + idx
+	end = start + len(parts[0].needle)
+	for _, part := range parts[1:] {
+		idx := indexRare(text[end:], part)
+		if idx < 0 {
+			return -1, -1
+		}
+		end += idx + len(part.needle)
+	}
+	return start, end
+}
+
+// termScore weights each occurrence by how many turns back from the
+// session's newest text it sits and by what wrote it.
+func (s *session) termScore(at []int) float64 {
+	score := 0.0
 	for _, pos := range at {
 		ago := s.turns - s.turnsBefore(pos)
-		hit.Score += s.kindAt(pos).Weight() / (1 + float64(ago)/recencyTurns)
+		score += s.kindAt(pos).Weight() / (1 + float64(ago)/recencyTurns)
+	}
+	return score
+}
+
+// score is a session's rank for its occurrences of each term. A one-term
+// query is scored as the index always scored a query. See Hit.Score for
+// several.
+func (s *session) score(key string, terms [][]needle, per [][]int, mask, full Mask) Hit {
+	hit := Hit{Key: key, Terms: mask}
+	if len(per) == 1 {
+		hit.Count = len(per[0])
+		hit.Score = s.termScore(per[0])
+		return hit
+	}
+	// Each term's score is saturated to below one point however often it
+	// appears, and the terms are combined by their harmonic mean, which the
+	// scarcest of them bounds: a word the session repeats all day cannot
+	// make up for the rare word it barely holds.
+	held, inverse := 0, 0.0
+	for _, at := range per {
+		if len(at) == 0 {
+			continue
+		}
+		if hit.Count == 0 || len(at) < hit.Count {
+			hit.Count = len(at)
+		}
+		t := s.termScore(at)
+		held++
+		inverse += (t + 1) / t
+	}
+	if held > 0 {
+		hit.Score = float64(held*held) / inverse
+	}
+	if mask == full {
+		hit.Score += float64(s.proximity(terms, per) * len(per))
 	}
 	return hit
+}
+
+// proximity is how close together the session holds every term: 2 when
+// some turn holds them as a phrase (each within phraseSlack bytes of the
+// next, in any order), 1 when some turn holds them all, 0 when no turn does.
+// It looks around the occurrences of the scarcest term, which the scan has
+// already found, for the others.
+func (s *session) proximity(terms [][]needle, per [][]int) int {
+	anchor := 0
+	for i, at := range per {
+		if len(at) < len(per[anchor]) {
+			anchor = i
+		}
+	}
+	at := append([]int(nil), per[anchor]...)
+	sort.Ints(at)
+	if len(at) > proximityAnchors {
+		at = at[len(at)-proximityAnchors:]
+	}
+	best := 0
+	for _, pos := range at {
+		lo := max(bytes.LastIndexByte(s.text[:pos], '\n')+1, pos-proximityWindow)
+		hi := len(s.text)
+		if nl := bytes.IndexByte(s.text[pos:], '\n'); nl >= 0 {
+			hi = pos + nl
+		}
+		hi = min(hi, pos+proximityWindow)
+		window := s.text[lo:hi]
+		_, aEnd := matchAt(window, terms[anchor], pos-lo)
+		if aEnd < 0 {
+			continue
+		}
+		spanLo, spanHi, lengths := pos-lo, aEnd, aEnd-(pos-lo)
+		all := true
+		for i, parts := range terms {
+			if i == anchor {
+				continue
+			}
+			// The occurrence nearest the anchor's.
+			bestDist, bLo, bHi := -1, 0, 0
+			for from := 0; from < len(window); {
+				start, end := matchAt(window, parts, from)
+				if start < 0 {
+					break
+				}
+				dist := max(0, start-aEnd, (pos-lo)-end)
+				if bestDist < 0 || dist < bestDist {
+					bestDist, bLo, bHi = dist, start, end
+				}
+				from = start + 1
+			}
+			if bestDist < 0 {
+				all = false
+				break
+			}
+			spanLo, spanHi, lengths = min(spanLo, bLo), max(spanHi, bHi), lengths+bHi-bLo
+		}
+		if !all {
+			continue
+		}
+		best = max(best, 1)
+		if spanHi-spanLo-lengths <= phraseSlack*(len(terms)-1) {
+			return 2
+		}
+	}
+	return best
 }
 
 // kindAt is what wrote the line an offset falls in: the byte the line
@@ -428,9 +610,10 @@ func (s *session) turnsBefore(pos int) int {
 	return int(s.newlines[seg]) + turnStarts(s.text, seg*newlineStep, pos)
 }
 
-// Match reports whether text contains query, with Wildcard standing for any
-// run of characters. The board applies it to what a row prints and shows so
-// a query means the same thing there as in the index. Both arguments are
+// Match reports whether text contains one term, with Wildcard standing for
+// any run of characters; whitespace in it is literal. The board matches a
+// whole query through Query.Mask, which applies Match to each term, so a
+// term means the same thing there as in the index. Both arguments are
 // matched as given; the caller folds case.
 func Match(text, query string) bool {
 	at := 0
@@ -444,7 +627,7 @@ func Match(text, query string) bool {
 	return true
 }
 
-// needle is one wildcard-free segment of a query: its bytes, the offset of
+// needle is one wildcard-free segment of a term: its bytes, the offset of
 // its rarest byte (chosen against the index's histogram once per query),
 // and the bloom bits of its leading trigrams.
 type needle struct {
@@ -453,9 +636,16 @@ type needle struct {
 	bits   []uint32
 }
 
-func (x *Index) splitQuery(query string) []needle {
+// splitQuery is a term's segments. A wildcard at either end, or two in a
+// row, asks for nothing a substring search does not already allow, so the
+// segments it would leave empty are dropped; ParseQuery has already dropped
+// a term with no segment at all.
+func (x *Index) splitQuery(term string) []needle {
 	var parts []needle
-	for _, part := range strings.Split(query, Wildcard) {
+	for _, part := range strings.Split(term, Wildcard) {
+		if part == "" {
+			continue
+		}
 		n := needle{needle: []byte(part)}
 		for i, b := range n.needle {
 			if x.hist[b] < x.hist[n.needle[n.anchor]] {

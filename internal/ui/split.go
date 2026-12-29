@@ -287,6 +287,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if cmd, handled := m.clickPastMenu(click); handled {
 			return m, cmd
 		}
+		if model, cmd, handled := m.tapHint(click); handled {
+			return model, cmd
+		}
 	}
 	// Pane gestures stay with the focused session until their release.
 	if m.mode == modeFocus {

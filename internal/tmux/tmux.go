@@ -583,7 +583,7 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 			args = append(args, "set-environment", "-g", "-u", key, ";")
 		}
 	}
-	args = append(args, "new-session", "-d", "-s", name, "-c", cwd)
+	args = append(args, "new-session", "-d", "-s", name, "-c", tmuxLiteral(cwd))
 	// A detached session sizes to tmux's 80x24 default and holds it until a
 	// client attaches, so its pane preview renders narrow. Booting at the
 	// preview panel's size makes the preview fit from the first frame.
@@ -2205,8 +2205,16 @@ func (d *Driver) ProbeHostSandboxExec() error {
 }
 
 func (d *Driver) RunOutsidePane(id, command string) error {
-	_, err := d.runAt(id, "run-shell", "-b", "-t", d.TargetFor(id).Name, command)
+	_, err := d.runAt(id, "run-shell", "-b", "-t", d.TargetFor(id).Name, tmuxLiteral(command))
 	return err
+}
+
+// tmuxLiteral is s spelled so that tmux, which reads a start directory and a
+// run-shell command as formats, reads it back as s: each # doubled, so that
+// neither a #{} format nor a #() job in a directory name or a quoted value
+// is expanded or run.
+func tmuxLiteral(s string) string {
+	return strings.ReplaceAll(s, "#", "##")
 }
 
 // inOwnWindow reports that a target sits in the window the manager is drawing

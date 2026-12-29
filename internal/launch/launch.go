@@ -1027,8 +1027,9 @@ func compose(manager *hooks.Manager, toolName string, tool config.Tool, baseComm
 		}
 		// Every launch, both ways: a file written before the default, or
 		// under the other setting, is brought to the tool's horizontal_scroll.
+		// How wide output looks is no reason to hold up a launch either.
 		if err := manager.SetSessionHorizontalScroll(id, tool.HorizontalScroll); err != nil {
-			return "", nil, err
+			logging.Warn("could not write the session's horizontal scroll setting; launching without it", "session", id, logging.Err(err))
 		}
 	}
 	settingsPath := manager.LaunchSettingsPath(id)

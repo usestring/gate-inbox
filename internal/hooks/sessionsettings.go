@@ -93,7 +93,7 @@ func (m *Manager) WriteSessionSettings(id string, grants []grant.Grant) (string,
 	if previous != nil {
 		env, _ = previous["env"].(map[string]any)
 	}
-	ownEnv := !reflect.DeepEqual(nonNil(env), nonNil(shared))
+	ownEnv := !maps.EqualFunc(env, shared, reflect.DeepEqual)
 	if len(grants) == 0 && window == 0 && !ownEnv && !consent && statusLine == nil {
 		return path, removeIfExists(path)
 	}
@@ -175,8 +175,10 @@ func (m *Manager) SetSessionEnv(id, key, value string) error {
 // HorizontalScrollEnv is Claude Code's switch (2.1.354 on) for scrolling
 // wide tables and code blocks sideways in fullscreen; "0" wraps them
 // instead. The shared settings file sets it to "0", so every session wraps
-// by default, and a --settings file's env outranks the operator's own
-// settings.json and the project's. A tool with horizontal_scroll set takes
+// by default: a --settings file's env outranks the operator's own
+// settings.json, the project's settings files and the shell (measured on
+// 2.1.358: with "0" in settings.json, a --settings env of "7" was what the
+// session's shell saw). A tool with horizontal_scroll set takes
 // the variable out of the session's own file (SetSessionHorizontalScroll),
 // leaving Claude Code's default and the operator's own settings in charge.
 const HorizontalScrollEnv = "CLAUDE_CODE_HORIZONTAL_SCROLL"
@@ -236,15 +238,6 @@ func (m *Manager) SetSessionHorizontalScroll(id string, on bool) error {
 		return removeIfExists(path)
 	}
 	return writeSettings(m.dir, path, settings)
-}
-
-// nonNil is env, or an empty map in its place, so a file with no env and a
-// shared file with an empty one compare equal.
-func nonNil(env map[string]any) map[string]any {
-	if env == nil {
-		return map[string]any{}
-	}
-	return env
 }
 
 // skipConsentKey is the Claude Code setting that records consent to Bypass

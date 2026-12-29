@@ -443,3 +443,27 @@ func TestRefusalsKeepTheNewestWithinTheWindow(t *testing.T) {
 		t.Errorf("no log: %q", got)
 	}
 }
+
+// The classifier reads a command only up to commandChars, so its allow
+// cannot cover what it was not shown; its refusal still stands.
+func TestJudgeAllowsNoCommandLongerThanTheClassifierReads(t *testing.T) {
+	now := time.Now()
+	f := &fake{pDeny: 0.01}
+	c := testClassifier(f, &now)
+	long := decide
+	long.Tool, long.Input = "Bash", map[string]any{"command": "echo ok" + strings.Repeat(" ", commandChars) + "; rm -rf ~"}
+	a := c.Judge("s1", decider, long)
+	if a.Verdict() || !strings.Contains(a.Note, "longer") {
+		t.Fatalf("an allow covered a command cut short: %+v", a)
+	}
+	f.pDeny = 0.9
+	if a := c.Judge("s1", decider, long); !a.Verdict() || !a.Deny {
+		t.Fatalf("a refusal of a long command was dropped: %+v", a)
+	}
+	f.pDeny = 0.01
+	short := decide
+	short.Tool, short.Input = "Bash", map[string]any{"command": strings.Repeat("x", commandChars)}
+	if a := c.Judge("s1", decider, short); !a.Verdict() || a.Deny {
+		t.Fatalf("a command the classifier reads whole got no allow: %+v", a)
+	}
+}

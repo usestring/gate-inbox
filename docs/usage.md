@@ -1005,7 +1005,7 @@ An ask draws a permission dialog in the pi pane, drawn the way Claude Code draws
 The board reads the Perplexity key from `PERPLEXITY_API_KEY` in its own environment, or from `perplexity.key` in its key directory (`~/.config/gate-inbox/channel-keys/perplexity.key` by default, mode 0600); the OpenRouter key from `OPENROUTER_API_KEY` or `openrouter.key` there; and the TypeSafe key as before. A key file is read on every call, so adding or removing one applies on the next call with no restart.
 
 The classifier is shown:
-- the call: a command up to 4,000 characters, an edit's path and up to 2,000 characters of its new text, or another tool's arguments up to 2,000;
+- the call: a command up to 4,000 characters, an edit's path and up to 2,000 characters of its new text, or another tool's arguments up to 2,000. A longer command gets no allow, since the classifier never saw the rest: it asks you, though a refusal of the part shown still stands;
 - the working directory, and whether the call runs in the sandbox;
 - the session's first user message and its last three, 2,000 characters each. Messages another agent or the board wrote are left out;
 - the hosts the call reaches by `ssh`, `scp`, `sftp` or `mosh` that are your own machines (`own_hosts` in `[pi_auto_mode]`), marked as yours. This includes an `ssh` line typed into a terminal;

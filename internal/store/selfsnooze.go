@@ -112,8 +112,8 @@ func (s *Store) selfWriteResult(res sql.Result, id string) error {
 	if n, err := res.RowsAffected(); err != nil || n > 0 {
 		return err
 	}
-	var muted bool
-	err := s.read().QueryRow(`SELECT muted <> 0 FROM sessions WHERE id = ?`, id).Scan(&muted)
+	var one int
+	err := s.read().QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return requireRow(res, id)
 	}

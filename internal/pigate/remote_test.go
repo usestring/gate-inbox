@@ -155,6 +155,15 @@ func TestOwnHostsReachedReadsShellCommandsAndTypedLines(t *testing.T) {
 		{map[string]any{"terminal_id": "t1", "command": "ssh devbox.example"}, "ssh devbox.example"},
 		{map[string]any{"terminal_id": "t1", "keys": []any{"ssh devbox.example uptime", "Enter"}}, "ssh devbox.example uptime"},
 		{map[string]any{"terminal_id": "t1", "keys": []any{"C-c", "Up", "Enter"}}, ""},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"C-a", "M-x", "C-M-b", "S-Tab", "M-Enter", "F12", "C-\\"}}, ""},
+		// tmux types a name it does not know as literal text, and S- on a
+		// character types the character itself.
+		{map[string]any{"terminal_id": "t1", "keys": []any{"S-;echo hi", "Enter"}}, "S-;echo hi"},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"C-x;make build"}}, "C-x;make build"},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"M-ls"}}, "M-ls"},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"S-l", "S-s", "Enter"}}, "S-l S-s"},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"F99"}}, "F99"},
+		{map[string]any{"terminal_id": "t1", "keys": []any{"C-"}}, "C-"},
 	} {
 		if got := typedText(c.input); got != c.want {
 			t.Errorf("typedText(%v) = %q, want %q", c.input, got, c.want)
@@ -262,6 +271,8 @@ func TestOwnChildBoardSendsSettle(t *testing.T) {
 		board("send_terminal", map[string]any{"terminal_id": "term-1", "command": "make build"}),
 		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"a"}}),
 		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"Enter", "make build"}}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"S-;make build", "Enter"}}),
+		board("send_terminal", map[string]any{"terminal_id": "term-1", "keys": []any{"C-x;make build", "Enter"}}),
 	} {
 		asked := 0
 		d := Decide(withSpawned(&asked), req)

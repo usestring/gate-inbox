@@ -793,7 +793,7 @@ func (m *Model) listFooter() string {
 		return ""
 	}
 	row := m.defaultRowLegend()
-	peekCap := m.tightCap(keymap.ContextList, keymap.LegendPeek)
+	peekCap := m.moreCap()
 	// A one-row footer is a budget of one row, not one row and the peek's.
 	// Reserve room for the peek key so it stays visible when the row tier
 	// is clipped.
@@ -835,6 +835,17 @@ func (m *Model) listFooter() string {
 	// applicable legend, so "more" is still what it says.
 	peek := legendBar([]legendSection{{quiet: true, pairs: [][2]string{{peekCap, "more"}}}}, m.width, 1)
 	return m.withFooterBuild(footer + "\n" + peek)
+}
+
+// moreCap is the key the list footer names for "more". It is the peek, which
+// shows every key while it is held, except on a phone: there the peek's ctrl+/
+// has no byte to arrive as, and a terminal that reports no key releases shows
+// the peek for half a second, so the footer names the key map instead.
+func (m *Model) moreCap() string {
+	if m.phoneKeys() {
+		return m.tightCap(keymap.ContextList, keymap.Help)
+	}
+	return m.tightCap(keymap.ContextList, keymap.LegendPeek)
 }
 
 // SetBuildCommit hands the board the short commit the running build was made
@@ -1246,7 +1257,7 @@ func (m *Model) listFooterHeight() int {
 	if _, ok := m.cursorRow(); rows == 0 || !ok && !m.onReviewsTab() {
 		return 1
 	}
-	peek := m.tightCap(keymap.ContextList, keymap.LegendPeek) != ""
+	peek := m.moreCap() != ""
 	if rows == 1 && peek {
 		return 1
 	}

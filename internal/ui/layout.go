@@ -170,6 +170,20 @@ func (m *Model) stackedRows() bool {
 	return m.comfortableRows && !m.short()
 }
 
+// phoneKeys reports whether hints should name only keys a phone can send:
+// the mobile layout, or any layout but desktop on a terminal too narrow for
+// two panels, which is a phone held upright. Height is not the signal: a short desktop window
+// still has a full keyboard behind it.
+func (m *Model) phoneKeys() bool {
+	switch m.layout {
+	case layoutMobile:
+		return true
+	case layoutDesktop:
+		return false
+	}
+	return m.width > 0 && m.width < minSplitWidth
+}
+
 // railWidth is the columns the sessions rail paints into: the left share of
 // a split, or the whole terminal less its edge column when there is one panel.
 func (m *Model) railWidth() int {

@@ -314,7 +314,9 @@ func (m *Model) resolvedHelp() []resolvedSection {
 				continue
 			}
 			rows = append(rows, resolvedRow{
-				key:        keymap.Display(m.sideKey(row.ctx, row.action, m.km().Key(row.ctx, row.action))),
+				// On a phone the key shown is one it can send; an action with
+				// none reads as unbound, which is the row to rebind it from.
+				key:        keymap.Display(m.sideKey(row.ctx, row.action, m.hintBinding(row.ctx, row.action))),
 				text:       m.sideHelpText(row.ctx, row.action, row.text),
 				ctx:        row.ctx,
 				action:     row.action,

@@ -60,13 +60,13 @@ func (m *Model) panePickMatches() []panePickEntry {
 			entries = append(entries, panePickEntry{sess: sess})
 			continue
 		}
-		// Each term may match the row's fields fuzzily or its title
-		// literally, in any order.
+		// Each term may match the row's fields fuzzily, or its fields or
+		// title literally, in any order. A quoted term matches only literally.
 		fuzzy, score := fuzzyMetadataTerms(sess, terms)
 		if fuzzy == terms.Full() {
 			entries = append(entries, panePickEntry{sess: sess, score: score})
-		} else if fuzzy|terms.Mask(strings.ToLower(m.sessionSummary(sess))) == terms.Full() {
-			// A row that needs its title carries no fuzzy score, so it
+		} else if fuzzy|literalMetadataTerms(sess, m.sessionSummary(sess), terms) == terms.Full() {
+			// A row that needs a literal match carries no fuzzy score, so it
 			// ranks after every row its name, tool, group or status matched.
 			entries = append(entries, panePickEntry{sess: sess})
 		}

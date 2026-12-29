@@ -174,7 +174,7 @@ func TestTitleOnlySearchMatchesTermsInAnyOrder(t *testing.T) {
 }
 
 // The pane picker matches each term against the row's fields fuzzily or its
-// title literally, in any order.
+// fields and title literally, in any order.
 func TestPanePickerMatchesTermsInAnyOrder(t *testing.T) {
 	m := termsModel(t)
 	m.openPanePicker()
@@ -184,6 +184,8 @@ func TestPanePickerMatchesTermsInAnyOrder(t *testing.T) {
 		"signing key":    {"billing-api"},
 		"web rotate":     nil,
 		"collector":      {"collector-staging"},
+		`"billing-api"`:  {"billing-api"},
+		`"web-ui" proxy`: nil,
 	} {
 		m.panePicker.input.SetValue(query)
 		var got []string

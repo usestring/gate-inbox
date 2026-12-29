@@ -1057,6 +1057,38 @@ The list sits on the right of the pane by default and takes 40% of the terminal 
 
 In triage `→` on a finished session opens the next item; every other prompt-edge arrow returns to the list with triage still on.
 
+### From a phone
+
+The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own, and so does any width once the device's layout is `mobile`:
+
+- The list takes the whole width.
+- The machine panel shrinks to one line.
+- The key hints shrink to a row or two.
+- Hints name only keys a phone can send. A phone's client speaks the legacy key encoding from an ASCII keyboard, which has no byte for `ctrl+.` or `ctrl+/` and no key for `§`, so an action bound only to keys like those drops out of the hints. The key map shows it as unbound, ready to bind for the phone alone.
+
+**Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q / ctrl+\ back to manager` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
+
+**Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e.
+
+- Tap a choice once to arm it; the row then reads `tap again`.
+- Tap it a second time within four seconds to answer.
+- `ctrl+z` followed by the letter answers it from the keyboard.
+- A multi-select, or a dialog asking several questions, is answered in the session's own pane.
+
+**Name the device.** The layout, theme and key overrides are kept per device. An SSH client is known by its address, and a phone's address changes from one network to the next. Attach with a name instead, and save the line as a snippet in your client:
+
+```bash
+GATE_INBOX_DEVICE=phone tmux attach -t gate
+```
+
+The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. Set Settings → `layout` to `mobile` there, so pinch-zooming out does not switch the frame to two panels.
+
+**Set up the client:**
+
+- Put `ctrl`, `esc`, `tab`, the arrows and `alt` on the keyboard's extra-keys bar. Snippets are on `alt` chords (`alt+y` sends `yes`).
+- Use mosh where the client offers it. A phone drops its connection whenever it sleeps or changes network, and mosh picks the same session back up. The board redraws itself in full when a client reattaches.
+- Pick a font size that leaves about 48 columns. The phone frame is laid out for that width, with 25 rows when the keyboard is up and about 45 when it is down.
+
 ## Key hints
 
 The legend under the list is reference material, and once you know the keys it is room the list could have had. By default it follows the terminal: the legend drops to one row on a short window and off a very short one. Settings (`ctrl+s`) has a `key hints` row to take that decision off the terminal — `always` keeps the full legend at any height, while `never` drops it at any height. `ctrl+/` shows the available keys while held and closes on release. Terminals without key-release reporting use a timeout: 500 ms after a tap, or 140 ms after the last repeat while held. `ctrl+h` opens the whole key map and keeps it open for searching and rebinding, as does Settings' `keys` row.

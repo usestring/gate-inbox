@@ -217,6 +217,12 @@ func (m *Model) migrationRecovery(sess store.Session) recoverySummary {
 			}
 			dest = row
 		}
+		// A migration ID is never cleared, so a source whose destination
+		// was filed away is just a live session again: the work stayed
+		// here, and there is nothing to recover.
+		if dest.ID == "" && !sess.Archived && sess.Status != status.Dead {
+			return recoverySummary{}
+		}
 	}
 
 	summary := recoverySummary{kind: "Migration", source: source, owner: source, progress: m.savedRecoveryProgress(source), extraWork: dest.ID}

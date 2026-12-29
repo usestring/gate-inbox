@@ -101,6 +101,7 @@ func TestFolderFollowsClaudeCodesTrustRecord(t *testing.T) {
 }
 
 func TestStatePathFollowsAMovedConfigDirectory(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	if got := StatePath("/h/.claude", "/h"); got != "/h/.claude.json" {
 		t.Errorf("default = %q", got)
 	}
@@ -109,5 +110,11 @@ func TestStatePathFollowsAMovedConfigDirectory(t *testing.T) {
 	}
 	if got := StatePath("", "/h"); got != "/h/.claude.json" {
 		t.Errorf("unset = %q", got)
+	}
+	// Claude Code moves the file whenever the variable is set, so naming
+	// the default directory explicitly still moves it inside.
+	t.Setenv("CLAUDE_CONFIG_DIR", "/h/.claude")
+	if got := StatePath("/h/.claude", "/h"); got != "/h/.claude/.claude.json" {
+		t.Errorf("explicit default = %q", got)
 	}
 }

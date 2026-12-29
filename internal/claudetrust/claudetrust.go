@@ -15,10 +15,12 @@ import (
 
 // StatePath is the file Claude Code keeps its trust record in for a user
 // whose home is home and whose Claude Code config directory is claudeHome:
-// <claudeHome>/.claude.json when CLAUDE_CONFIG_DIR moved that directory,
-// ~/.claude.json otherwise.
+// <claudeHome>/.claude.json when CLAUDE_CONFIG_DIR is set or claudeHome is
+// not the default, ~/.claude.json otherwise. Claude Code moves the file
+// whenever the variable is set, even to ~/.claude itself.
 func StatePath(claudeHome, home string) string {
-	if claudeHome != "" && filepath.Clean(claudeHome) != filepath.Join(home, ".claude") {
+	moved := filepath.Clean(claudeHome) != filepath.Join(home, ".claude")
+	if claudeHome != "" && (moved || strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")) != "") {
 		return filepath.Join(claudeHome, ".claude.json")
 	}
 	return filepath.Join(home, ".claude.json")

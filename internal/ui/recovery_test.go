@@ -219,3 +219,23 @@ func TestRecoveryCardCompactsUnlessExpanded(t *testing.T) {
 		t.Fatalf("narrow pane should stay compact: %q", narrow)
 	}
 }
+
+func TestRecoveryClearsOnLiveSourceAfterDestinationFiled(t *testing.T) {
+	source := store.Session{ID: "source", Name: "Router proxy", MigrationID: "source", Status: status.Working}
+	dest := store.Session{ID: "destination", Name: "Router proxy on Codex", MigrationID: source.ID,
+		Status: status.Dead, Archived: true}
+	model := &Model{sessions: []store.Session{source, dest}}
+	model.recovery.poll.live = map[string]recoveryObservation{}
+
+	if got := model.recoveryFor(source); got.kind != "" {
+		t.Fatalf("live source with its destination filed still shows recovery: %+v", got)
+	}
+	if lines := model.recoveryLines(source, 120); lines != nil {
+		t.Fatalf("card drawn: %q", lines)
+	}
+	source.Status = status.Dead
+	model.sessions[0] = source
+	if got := model.recoveryFor(source); got.state != "Destination missing" {
+		t.Fatalf("dead source with no destination should still flag it: %+v", got)
+	}
+}

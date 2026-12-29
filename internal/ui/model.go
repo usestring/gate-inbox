@@ -1008,7 +1008,10 @@ type Model struct {
 	quick           quickState
 	// askArm is the ask card's choice tapped once and waiting for the tap
 	// that answers it: see askcard.go.
-	askArm           askArm
+	askArm askArm
+	// askDraft is the ask card's answers to a multi-select or several
+	// questions, held until Submit: see askcard.go.
+	askDraft         askDraft
 	latestSubmission submissionRescind
 	// landings are the answers waiting to be seen reaching their sessions,
 	// by session, and landingGen numbers them. landingLocator finds the
@@ -3721,6 +3724,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case askArmExpiredMsg:
 		// Repaint only: the card reads the arm's window itself.
+		return m, nil
+
+	case askFilledMsg:
+		m.askFilled(msg)
 		return m, nil
 
 	case tea.KeyboardEnhancementsMsg:

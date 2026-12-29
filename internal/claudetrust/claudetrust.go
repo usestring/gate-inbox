@@ -103,8 +103,9 @@ func candidates(dir string) []string {
 // A .git file is a one-line claim any folder can make, an unpacked archive
 // included, so root counts as linked only when the repository agrees: its
 // git directory is <main>/.git/worktrees/<name>, and that entry's gitdir file
-// names root's own .git file. A folder pointing at a checkout's .git, or at
-// another worktree's entry, is no worktree of it.
+// names root's own .git file, a regular file and not a link to another's. A
+// folder pointing at a checkout's .git, or at another worktree's entry, is no
+// worktree of it.
 func MainCheckout(root string) string {
 	gitDir, common := gitDirs(root)
 	if common == "" || filepath.Base(common) != ".git" {
@@ -113,8 +114,14 @@ func MainCheckout(root string) string {
 	if filepath.Dir(gitDir) != filepath.Join(common, "worktrees") {
 		return ""
 	}
+	// root's .git must be a file of its own: a link to a worktree's .git
+	// file would otherwise resolve to the very path the entry names.
+	own := filepath.Join(resolve(root), ".git")
+	if info, err := os.Lstat(own); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
 	back, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
-	if err != nil || resolve(strings.TrimSpace(string(back))) != resolve(filepath.Join(root, ".git")) {
+	if err != nil || resolveParent(strings.TrimSpace(string(back))) != own {
 		return ""
 	}
 	main := filepath.Dir(common)
@@ -140,6 +147,12 @@ func gitDirs(dir string) (gitDir, common string) {
 		return "", ""
 	}
 	return resolve(lines[0]), resolve(lines[1])
+}
+
+// resolveParent is path with the symlinks in its directory followed but not
+// its last element, so a link there is compared as itself.
+func resolveParent(path string) string {
+	return filepath.Join(resolve(filepath.Dir(path)), filepath.Base(path))
 }
 
 // resolve is path cleaned, with its symlinks followed when it exists.

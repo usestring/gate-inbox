@@ -43,6 +43,19 @@ func gitFile(t *testing.T, root, name, gitDir string) string {
 	return dir
 }
 
+// gitLink makes root/name a folder whose .git is a symlink to target.
+func gitLink(t *testing.T, root, name, target string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // Record writes a Claude Code state file trusting dirs, as Claude Code
 // would after its dialog. Tests only: the package itself never writes one.
 func record(t *testing.T, path string, dirs ...string) {
@@ -75,6 +88,15 @@ func TestFolderFollowsClaudeCodesTrustRecord(t *testing.T) {
 	// points at its git directory, one at the linked worktree's entry.
 	claimsRepo := gitFile(t, root, "claims-repo", filepath.Join(repo, ".git"))
 	claimsEntry := gitFile(t, root, "claims-entry", filepath.Join(repo, ".git", "worktrees", "wt"))
+	// Folders whose .git is a link to the linked worktree's own .git file,
+	// by absolute and by relative path, and a folder that is itself a link
+	// to the worktree.
+	linksAbsolute := gitLink(t, root, "links-absolute", filepath.Join(linked, ".git"))
+	linksRelative := gitLink(t, root, "links-relative", filepath.Join("..", "wt", ".git"))
+	aliased := filepath.Join(root, "aliased")
+	if err := os.Symlink(linked, aliased); err != nil {
+		t.Fatal(err)
+	}
 
 	// No record at all trusts nothing.
 	if Folder(state, repo) {
@@ -95,6 +117,11 @@ func TestFolderFollowsClaudeCodesTrustRecord(t *testing.T) {
 		// A .git file alone makes no folder a worktree of anything.
 		{claimsRepo, false},
 		{claimsEntry, false},
+		// Nor does a .git that only links to a worktree's .git file...
+		{linksAbsolute, false},
+		{linksRelative, false},
+		// ...while the worktree reached through a link to it is the worktree.
+		{aliased, true},
 		{"", false},
 		{"relative", false},
 	} {

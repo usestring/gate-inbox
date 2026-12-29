@@ -124,3 +124,15 @@ func TestAShortPhoneKeepsTheChoices(t *testing.T) {
 		t.Fatalf("a short phone lost the choices:\n%s", frame)
 	}
 }
+
+// A long prompt keeps its tail: the question comes after the diff or the
+// command it is about.
+func TestALongPromptKeepsTheQuestion(t *testing.T) {
+	m, _ := askingPhone(t)
+	long := strings.Repeat("+ a line of the diff being proposed\n", 6) + askCardPane
+	m.preview = long
+	frame := ansi.Strip(m.frame())
+	if !strings.Contains(frame, "staging?") {
+		t.Fatalf("the question was cut for the diff above it:\n%s", frame)
+	}
+}

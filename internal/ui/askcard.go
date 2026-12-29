@@ -75,9 +75,12 @@ func (m *Model) askCardLines(width int) []contentLine {
 	}
 	lines := []contentLine{{text: pad + keyStyle.Render("◆ ") + valueStyle.Render(textfmt.TruncateWidth(m.displayName(sess)+" asks", room-2, "…"))}}
 	prompt := textfmt.Wrap(strings.Join(strings.Fields(held.Prompt), " "), room)
+	// The prompt is everything the pane shows over the choices, which for an
+	// edit or a command is the diff or the command before the question. The
+	// question is last, so a long prompt keeps its tail.
 	if len(prompt) > askCardPromptRows {
-		prompt = prompt[:askCardPromptRows]
-		prompt[len(prompt)-1] = textfmt.TruncateWidth(prompt[len(prompt)-1]+" …", room, "…")
+		prompt = prompt[len(prompt)-askCardPromptRows:]
+		prompt[0] = textfmt.TruncateWidth("… "+prompt[0], room, "…")
 	}
 	for _, line := range prompt {
 		lines = append(lines, contentLine{text: pad + valueStyle.Render(line)})

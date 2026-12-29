@@ -261,10 +261,13 @@ func dockTierFor(height, fullLines int) dockTier {
 // dockTier is dockTierFor on this terminal. A short one never docks the full
 // block: with the keyboard up the rows it spends on gauges and the selected
 // session's facts are most of the list, and the one-line reading answers the
-// question the dock is there for.
+// question the dock is there for. A phone with its keyboard down is tall but
+// is still a phone: the gauges, the swap and disk bars and the selected
+// session's facts are a desk's reading, and every row they take is a session
+// the operator scrolls to on a touchscreen instead.
 func (m *Model) dockTier(height, fullLines int) dockTier {
 	tier := dockTierFor(height, fullLines)
-	if tier == dockFull && m.short() {
+	if tier == dockFull && (m.short() || m.phoneKeys()) {
 		return dockBrief
 	}
 	return tier

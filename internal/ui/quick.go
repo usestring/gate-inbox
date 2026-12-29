@@ -125,6 +125,11 @@ func (m *Model) handleSendSnippetKey(msg tea.KeyPressMsg, name string, action ke
 		case "down":
 			return m, m.moveCursor(1)
 		}
+		// A phone's ask card answering a form takes its letters and enter
+		// ahead of the pane's own choices: see askcard.go.
+		if cmd, ok := m.askCardKey(name); ok {
+			return m, cmd
+		}
 	}
 	if menuPassesThrough(msg) {
 		return m.passPastMenu(msg)

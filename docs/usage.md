@@ -1073,7 +1073,19 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - Tap a choice once to arm it; the row then reads `tap again`.
 - Tap it a second time within four seconds to answer.
 - `ctrl+z` followed by the letter answers it from the keyboard.
-- A multi-select, or a dialog asking several questions, is answered in the session's own pane.
+
+A multi-select, or a dialog asking several questions, is filled in on the card and sent in one go. Nothing reaches the session until you submit:
+
+- A dialog of several questions shows one at a time, headed with its progress (`2/3 Checks`).
+- Tapping an answer records it and moves to the next question.
+- On a multi-select, a tap ticks or unticks a box (`[x]`), and `next →` moves on once a box is ticked.
+- After the last question, a review page lists your answers. Tap one to change it, or `← back` to step back.
+- Submit takes two taps, like a single choice. A lone multi-select has its `submit` row under its boxes.
+- From the keyboard, `ctrl+z` then a letter taps that row, and `enter` taps `next →` or `submit`.
+- Before anything is sent, the board reads the session's pane again. If the dialog has changed since the card was drawn, nothing is sent and the card starts over.
+- The answers go in through the same path as `answer_session`, which checks each tab shows the question meant before answering it.
+
+A few dialogs are still answered in the session's own pane: a question with more than five choices, one whose other questions cannot be read from the transcript, a typed answer, and the dialogs of Codex, OpenCode and pi.
 
 **Name the device.** The layout, theme and key overrides are kept per device. An SSH client is known by its address, and a phone's address changes from one network to the next. Attach with a name instead, and save the line as a snippet in your client:
 

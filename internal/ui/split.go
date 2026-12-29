@@ -195,6 +195,7 @@ type railHitMap struct {
 	reviews  map[int]string
 	quotas   map[int]string
 	choices  map[int]int
+	replies  map[int][]replySpan
 	covered  []railHitCover
 }
 
@@ -217,7 +218,14 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	sessions := make([]string, len(rows))
 	var reviews, quotas map[int]string
 	var choices map[int]int
+	var replies map[int][]replySpan
 	for i, row := range rows {
+		if row.replies != nil {
+			if replies == nil {
+				replies = make(map[int][]replySpan)
+			}
+			replies[i] = *row.replies
+		}
 		if row.choice > 0 {
 			if choices == nil {
 				choices = make(map[int]int)
@@ -248,7 +256,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas, choices: choices}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas, choices: choices, replies: replies}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -418,6 +426,12 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 		}
 		if n := m.railHit.choices[rowY]; n > 0 && m.mode == modeList && m.railHit.contains(click.X, rowY) {
 			return m.tapAskChoice(n), true
+		}
+		if spans := m.railHit.replies[rowY]; len(spans) > 0 && m.mode == modeList && m.railHit.contains(click.X, rowY) {
+			if key := replyAt(spans, click.X-m.railHit.x); key != "" {
+				return m.tapReply(key), true
+			}
+			return nil, true
 		}
 		if m.railHit.costs[rowY] && m.railHit.contains(click.X, rowY) {
 			m.costOpen = !m.costOpen

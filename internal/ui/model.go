@@ -1011,7 +1011,10 @@ type Model struct {
 	askArm askArm
 	// askDraft is the ask card's answers to a multi-select or several
 	// questions, held until Submit: see askcard.go.
-	askDraft         askDraft
+	askDraft askDraft
+	// replyArm is the phone reply bar's reply tapped once and waiting for
+	// the tap that sends it: see replybar.go.
+	replyArm         replyArm
 	latestSubmission submissionRescind
 	// landings are the answers waiting to be seen reaching their sessions,
 	// by session, and landingGen numbers them. landingLocator finds the
@@ -2735,8 +2738,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.ClearScreen
 		}
 		wasCompact := m.compactRail()
+		frame := m.layoutFrame()
 		m.width = msg.Width
 		m.height = msg.Height
+		m.announceLayoutFrame(frame)
 		// The tree is built for a rail's width: a compact one keeps the
 		// cursor's work folded, so crossing the threshold reshapes it.
 		if m.compactRail() != wasCompact {
@@ -3723,7 +3728,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.startActivityTick(), m.scheduleAutoSuggestion(), m.scheduleNextStepLocal(), m.scheduleReplies())
 
 	case askArmExpiredMsg:
-		// Repaint only: the card reads the arm's window itself.
+		// Repaint only: the card and the reply bar read their arm's window
+		// themselves.
 		return m, nil
 
 	case askFilledMsg:

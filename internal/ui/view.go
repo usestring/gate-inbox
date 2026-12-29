@@ -726,6 +726,16 @@ func (m *Model) viewFooter() string {
 					{skip, m.leaveAdvanceHint()},
 					{m.fullCap(keymap.ContextFocus, keymap.LeaveHard), out},
 				}
+				// A phone's row is about 48 columns, and the way out is what
+				// someone on a phone looks for first: it leads, on ctrl+q
+				// alone (which ends a drain as ctrl+\ does), and the walk
+				// follows under its short name (alt+>).
+				if m.phoneKeys() && !m.leaveWalks() {
+					exits = [][2]string{
+						{m.fullCap(keymap.ContextFocus, keymap.Leave), out},
+						{skip, "next"},
+					}
+				}
 			}
 		}
 		title := "Focused"

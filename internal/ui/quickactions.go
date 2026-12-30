@@ -362,6 +362,19 @@ func (m *Model) viewQuickActions() string {
 		start = m.actions.cursor - rows + 1
 	}
 	end := min(len(matches), start+rows)
+	// The input and the blank line under it come first, then one line per
+	// match in the window.
+	items := map[int]int{}
+	for i := start; i < end; i++ {
+		items[2+i-start] = i
+	}
+	m.tapModalRows(modalRows{items: items, selected: m.actions.cursor, pick: func(i int) { m.actions.cursor = i },
+		again: func(int, string) string {
+			if entry := matches[min(m.actions.cursor, len(matches)-1)]; m.tapRefusedAction(entry.action, entry.key) {
+				return ""
+			}
+			return "enter"
+		}})
 	for i := start; i < end; i++ {
 		entry := matches[i]
 		selected := i == m.actions.cursor

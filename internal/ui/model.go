@@ -687,6 +687,11 @@ type Model struct {
 	pane    paneMirror
 	// railHit is the rail's hit-test geometry, written during paint.
 	railHit railHitMap
+	// modalHit is the floating card's hit-test geometry, written during
+	// paint, and modalPending the picker rows a view registered for the card
+	// it is about to float. See modaltap.go.
+	modalHit     modalHitMap
+	modalPending modalRows
 	// visible is whether the operator is looking at the manager: its tmux
 	// window is the one their client shows, or the terminal reports focus.
 	// It gates every window pin -- see visible.go. It starts true so a

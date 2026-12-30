@@ -168,7 +168,7 @@ func (m *Model) viewWorktreePicker() string {
 	const title = "◆ Choose a worktree"
 	cardWidth := m.cardWidth()
 	if m.width >= 28 {
-		cardWidth = min(88, m.width-4)
+		cardWidth = min(88, m.cardMaxWidth())
 	}
 	width := cardInnerWidth(cardWidth)
 	hints := [][2]string{{"esc", "back"}}

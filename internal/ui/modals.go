@@ -16,14 +16,38 @@ import (
 
 func (m *Model) cardWidth() int {
 	width := 64
-	if m.width >= 28 && width > m.width-4 {
-		width = m.width - 4
+	if m.width >= 28 && width > m.cardMaxWidth() {
+		width = m.cardMaxWidth()
 	}
 	return width
 }
 
+// cardMaxWidth is the widest a card may be: the terminal less a two-column
+// margin each side, except on a terminal too narrow for two panels, a phone
+// held upright, where the card takes the whole width. There the margin and
+// the desk's padding left a 38-column body on a 48-column screen, and the
+// Settings labels cut to "ask before killi…" four rows running.
+func (m *Model) cardMaxWidth() int {
+	if m.width < minSplitWidth {
+		return m.width
+	}
+	return m.width - 4
+}
+
+// cardPadFor is the columns a card of this width pads its body with each
+// side: the desk's three, or one on a card narrower than cardNarrowWidth,
+// which is a phone's.
+func cardPadFor(width int) int {
+	if width < cardNarrowWidth {
+		return 1
+	}
+	return cardPaddingX
+}
+
 const (
 	cardPaddingX = 3
+	// cardNarrowWidth is the narrowest card that keeps the desk's padding.
+	cardNarrowWidth = 56
 	// cardChromeX is the two border columns a card spends on its frame.
 	cardChromeX = 2
 )
@@ -47,7 +71,7 @@ func (m *Model) cardFlex(title, body string, hint [][2]string) string {
 	return m.cardSized(m.flexCardWidth(title, body, hint), title, body, hint)
 }
 
-func cardInnerWidth(width int) int { return width - cardChromeX - 2*cardPaddingX }
+func cardInnerWidth(width int) int { return width - cardChromeX - 2*cardPadFor(width) }
 
 // flexCardWidth picks a width that fits every content line, never under the
 // default card width and never past the terminal edge.
@@ -66,8 +90,8 @@ func (m *Model) flexCardWidth(title, body string, hint [][2]string) int {
 	if m.errBar.text != "" {
 		measure(m.statusMessage("▲", "●"))
 	}
-	if m.width >= 28 && need > m.width-4 {
-		need = m.width - 4
+	if m.width >= 28 && need > m.cardMaxWidth() {
+		need = m.cardMaxWidth()
 	}
 	return need
 }
@@ -81,7 +105,7 @@ func cardTitle(title string) string {
 func (m *Model) cardSized(width int, title, body string, hint [][2]string) string {
 	inner := cardInnerWidth(width)
 	border := cardBorderStyle()
-	pad := spaces(cardPaddingX)
+	pad := spaces(cardPadFor(width))
 	edge := border.Render("│")
 
 	row := func(line string) string {
@@ -359,6 +383,13 @@ func (m *Model) viewToolField() string {
 		}
 		return subtleStyle.Render("(none configured)")
 	}
+	// On a phone the grid of every CLI took twelve of the card's 22 rows and
+	// pushed the name, prompt and directory off the bottom. Unfocused, the
+	// field is the one CLI it holds; focusing it (tab, or a tap on the row)
+	// opens the grid to choose from.
+	if m.phoneKeys() && m.form.focus != fieldTool {
+		return subtleStyle.Render("◂ ") + valueStyle.Render(m.selectedToolName()) + subtleStyle.Render(" ▸")
+	}
 	matches := m.formToolMatches()
 	allowed := make(map[string]bool, len(matches))
 	for _, name := range matches {
@@ -530,6 +561,9 @@ func (m *Model) viewGroupForm() string {
 // settingsLabelColumn is the label width a card wide enough to afford it uses.
 const settingsLabelColumn = 18
 
+// settingsPhoneLabelColumn fits the longest settings label and its gap.
+const settingsPhoneLabelColumn = 23
+
 func (m *Model) viewSettings() string {
 	if m.settings.cliPicker {
 		return m.viewCLIPicker()
@@ -664,6 +698,12 @@ func (m *Model) settingsRows(forSearch bool) [settingsFieldCount]string {
 	labelColumn := settingsLabelColumn
 	if room := cardInnerWidth(m.cardWidth()) / 2; labelColumn > room {
 		labelColumn = max(room, 8)
+	}
+	// A phone's full-width card has the columns for the longest label
+	// ("ask before restarting") and still leaves the value twenty: the four
+	// "ask before …" rows read the same when the label is cut at 17.
+	if inner := cardInnerWidth(m.cardWidth()); m.cardWidth() < cardNarrowWidth && inner-settingsPhoneLabelColumn >= 20 {
+		labelColumn = settingsPhoneLabelColumn
 	}
 	lead := func(field int, name string) string {
 		// Search keeps the full label even when the terminal clips its displayed column.

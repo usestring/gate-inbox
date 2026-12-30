@@ -217,8 +217,12 @@ func highlightMatch(text, query string, width int) string {
 
 func helpCardWidth(terminalWidth int) int {
 	width := helpCardMaxWidth
-	if terminalWidth >= 28 && width > terminalWidth-4 {
-		width = terminalWidth - 4
+	limit := terminalWidth - 4
+	if terminalWidth < minSplitWidth {
+		limit = terminalWidth // a phone's card takes the width, as cardMaxWidth
+	}
+	if terminalWidth >= 28 && width > limit {
+		width = limit
 	}
 	return width
 }

@@ -248,7 +248,9 @@ func TestNarrowCardWrapsRatherThanTruncating(t *testing.T) {
 		t.Fatalf("something was truncated on a 56-column card:\n%s", body)
 	}
 	// The tail of a wrapped description, which a truncating card would drop.
-	if !strings.Contains(body, "under the cursor; it asks") {
+	// Below sixty columns the card takes the width with a one-column pad, so
+	// where the line breaks moves; the tail is there either way.
+	if !strings.Contains(body, "cursor; it asks") {
 		t.Fatalf("a wrapped description lost its continuation:\n%s", body)
 	}
 	for _, line := range strings.Split(body, "\n") {

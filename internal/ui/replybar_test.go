@@ -72,6 +72,7 @@ func TestTheReplyBarSendsOnTheSecondTap(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.lastFrame), "tap again: continue") {
 		t.Fatalf("the armed reply does not say so:\n%s", ansi.Strip(m.lastFrame))
 	}
+	passTapBounce(m)
 	cmd := tapTextCmd(t, m, "tap again: continue")
 	if m.replyArm.key != "" {
 		t.Fatal("the send left the reply armed")

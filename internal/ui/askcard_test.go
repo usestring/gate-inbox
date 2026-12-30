@@ -83,6 +83,7 @@ func TestOneTapArmsAChoice(t *testing.T) {
 func TestASecondTapAnswers(t *testing.T) {
 	m, _ := askingPhone(t)
 	tapText(t, m, "c  No")
+	passTapBounce(m)
 	tapText(t, m, "c  tap again")
 	if !strings.HasPrefix(m.errBar.text, "picked C. No") {
 		t.Fatalf("err = %q, want the third choice picked", m.errBar.text)

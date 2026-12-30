@@ -397,6 +397,9 @@ func (m *Model) tapAskChoice(n int) tea.Cmd {
 		m.askArm = askArm{sessionID: sess.ID, choice: n, option: option, until: m.now().Add(askArmWindow)}
 		return m.armAskExpiry()
 	}
+	if m.tapBounced(armed.until) {
+		return nil
+	}
 	m.askArm = askArm{}
 	// The answer is keyed against the pane as it is now, not the frame the
 	// card was drawn from: a dialog that moved on since must not take the
@@ -445,6 +448,9 @@ func (m *Model) askTapForm(form askForm, n int) tea.Cmd {
 		if armed.sessionID != form.sess.ID || armed.choice != askRowSubmit || armed.option != form.key {
 			m.askArm = askArm{sessionID: form.sess.ID, choice: askRowSubmit, option: form.key, until: m.now().Add(askArmWindow)}
 			return m.armAskExpiry()
+		}
+		if m.tapBounced(armed.until) {
+			return nil
 		}
 		m.askArm = askArm{}
 		return m.submitAskForm(form, &d)

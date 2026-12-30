@@ -21,6 +21,7 @@ import (
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
+	"github.com/usestring/gate-inbox/internal/tokentelemetry"
 )
 
 type fakeTerminalCommands struct {
@@ -582,6 +583,9 @@ func (f *fakeSessionCommands) DeleteGroup(_ string, path string) (sessioncmd.Gro
 
 func connect(t *testing.T, configDir, sessionID string) *mcp.ClientSession {
 	t.Helper()
+	// A tool call's token row is written in the background, and a write that
+	// lands while t.TempDir is being removed fails the test.
+	t.Cleanup(func() { tokentelemetry.CloseDir(configDir, 5*time.Second) })
 	return connectServer(t, NewServer(configDir, sessionID, "test", all.Extensions(), ""))
 }
 

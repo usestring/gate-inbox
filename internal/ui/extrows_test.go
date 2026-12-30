@@ -156,7 +156,7 @@ func TestAnExtensionFilterNarrowsTheList(t *testing.T) {
 	if len(asked) == 0 {
 		t.Fatal("Keep was never asked")
 	}
-	header := ansi.Strip(strings.Join(m.filterBadgeLines(), "\n"))
+	header := ansi.Strip(railLinesText(m.filterBadgeLines()))
 	if !strings.Contains(header, "BATCH") || !strings.Contains(header, "show all") {
 		t.Fatalf("header = %q, want the filter's badge and the way out", header)
 	}

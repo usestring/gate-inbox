@@ -36,7 +36,8 @@ func TestRebindingTheArchivedViewMovesEveryHintToIt(t *testing.T) {
 	if strings.Contains(rail, "t back to active") {
 		t.Errorf("the archived badge still names t:\n%s", rail)
 	}
-	empty := ansi.Strip(strings.Join(m.emptyRailLines(36, 10), "\n"))
+	emptyLines, _, _ := m.emptyRailLines(36, 10)
+	empty := ansi.Strip(strings.Join(emptyLines, "\n"))
 	if !strings.Contains(empty, "y back to active") {
 		t.Errorf("the empty archive does not name y:\n%s", empty)
 	}

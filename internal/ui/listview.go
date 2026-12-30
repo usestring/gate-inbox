@@ -445,11 +445,7 @@ func (m *Model) sessionRailLines(rows []contentLine, width, listHeight int) []co
 	// under gets a badge here, since a narrowed list cannot show what it is
 	// leaving out. A rail too tight for the padded block keeps the bare
 	// badges, the way the search field does.
-	if badges := m.filterBadgeLines(); len(badges) > 0 {
-		lines := make([]contentLine, 0, len(badges))
-		for _, badge := range badges {
-			lines = append(lines, contentLine{text: badge})
-		}
+	if lines := m.filterBadgeLines(); len(lines) > 0 {
 		switch {
 		case !tight && room(len(lines)+2):
 			rows = append(rows, contentLine{})
@@ -714,47 +710,59 @@ func promptPlain(prompt string) string {
 // to the key that lifts it. Ordered widest to narrowest: triage rebuilds
 // the whole rail, the archive is a different fleet, the status and tool
 // filters hide sessions, hiding empty groups only hides scaffolding.
-func (m *Model) filterBadgeLines() []string {
-	var lines []string
+func (m *Model) filterBadgeLines() []contentLine {
+	var lines []contentLine
 	badge := func(label, key, action string) {
 		hint := legendLabelStyle.Render(action)
 		if key != "" {
 			hint = keyCap(key, action)
 		}
-		lines = append(lines, spaces(railInset)+scopeBadgeStyle.Render(label)+
-			subtleStyle.Render("  ")+hint)
+		lines = append(lines, contentLine{text: spaces(railInset) + scopeBadgeStyle.Render(label) +
+			subtleStyle.Render("  ") + hint})
 	}
 	list := keymap.ContextList
+	// A badge the board lifts itself is a tap target that presses the key
+	// it names; see railtap.go. On a phone it says tap rather than naming a
+	// key the phone may not send.
+	pressBadge := func(label string, press keymap.Action, out string) {
+		if m.phoneBand() {
+			lines = append(lines, contentLine{text: spaces(railInset) + scopeBadgeStyle.Render(label) +
+				subtleStyle.Render("  ") + tapLabel(out), press: press})
+			return
+		}
+		badge(label, m.hintKey(list, press), out)
+		lines[len(lines)-1].press = press
+	}
 	if m.triage {
 		// The rail has flattened the groups away by the time this paints, so
 		// the badge is the only thing left saying which group the queue was
 		// drawn from. Truncated rather than wrapped: the badge shares its
 		// line with the key that lifts it.
-		label, key, out := "TRIAGE", m.hintKey(list, keymap.Triage), "back to groups"
+		label := "TRIAGE"
 		if m.triageScope != "" {
 			label += " " + strings.ToUpper(textfmt.TruncateWidth(baseName(m.triageScope), 12, "…"))
 		}
-		badge(label, key, out)
+		pressBadge(label, keymap.Triage, "back to groups")
 	}
 	if m.layout == layoutBoard {
 		// The other badges here narrow what the list shows; this one
 		// reports the frame. It earns its row because the state hides its
 		// own way out: a focused session with the rail away has no list to
 		// print the key on, so the board has to carry it.
-		badge("WIDE", m.hintKey(list, keymap.ToggleRail), "bring the pane back")
+		pressBadge("WIDE", keymap.ToggleRail, "bring the pane back")
 	}
 	if m.showArchived {
-		badge("ARCHIVED", m.hintKey(list, keymap.ArchivedView), "back to active")
+		pressBadge("ARCHIVED", keymap.ArchivedView, "back to active")
 	}
 	if m.statusFilter.active() {
-		badge(strings.ToUpper(m.statusFilter.label()), m.hintKey(list, keymap.StatusFilter), "show all")
+		pressBadge(strings.ToUpper(m.statusFilter.label()), keymap.StatusFilter, "show all")
 	}
 	if m.toolFilterActive() {
-		badge(m.toolFilterLabel(), m.hintKey(list, keymap.ToolFilter), "show all")
+		pressBadge(m.toolFilterLabel(), keymap.ToolFilter, "show all")
 	}
 	m.extensionFilterBadges(badge)
 	if m.hideEmptyGroups && !m.showArchived {
-		badge("HIDE EMPTY", m.hintKey(list, keymap.EmptyGroups), "show empty")
+		pressBadge("HIDE EMPTY", keymap.EmptyGroups, "show empty")
 	}
 	return lines
 }
@@ -782,8 +790,13 @@ func (m *Model) entryLines(rows []treeRow, offset, width, height int) []contentL
 				lines = append(lines, contentLine{text: line})
 			}
 		}
-		for _, line := range m.emptyRailLines(width, height-len(lines)) {
-			lines = append(lines, contentLine{text: line})
+		empty, hintAt, press := m.emptyRailLines(width, height-len(lines))
+		for i, line := range empty {
+			entry := contentLine{text: line}
+			if i == hintAt {
+				entry.press = press
+			}
+			lines = append(lines, entry)
 		}
 		return lines
 	}
@@ -932,29 +945,38 @@ func lineWindow(heights []int, cursor, budget, top int) (int, int) {
 	return start, end
 }
 
-func (m *Model) emptyRailLines(width, height int) []string {
+// emptyRailLines is the empty list's block, centred in height rows, with the
+// index of its hint line and the action a tap on that line presses ("" for
+// none). On a phone the hint says tap, since the key it names may be one the
+// phone cannot send.
+func (m *Model) emptyRailLines(width, height int) ([]string, int, keymap.Action) {
 	list := keymap.ContextList
 	title := "no sessions yet"
-	hint := m.keyHint(list, keymap.NewSession, "starts one")
+	press, label, tapped := keymap.NewSession, "starts one", "start one"
 	if m.showArchived {
 		title = "nothing archived"
-		hint = m.keyHint(list, keymap.ArchivedView, "back to active")
+		press, label, tapped = keymap.ArchivedView, "back to active", "back to active"
 	}
 	if m.triage && m.triageScope != "" {
 		title = "nothing in " + baseName(m.triageScope)
-		hint = m.keyHint(list, keymap.Triage, "back to groups")
+		press, label, tapped = keymap.Triage, "back to groups", "back to groups"
 	}
 	if m.statusFilter.active() {
 		title = "nothing needs " + m.statusFilter.label()
-		hint = m.keyHint(list, keymap.StatusFilter, "show all")
+		press, label, tapped = keymap.StatusFilter, "show all", "show all"
 	}
 	if m.toolFilterActive() {
 		title = "nothing on " + m.toolFilter
-		hint = m.keyHint(list, keymap.ToolFilter, "show all")
+		press, label, tapped = keymap.ToolFilter, "show all", "show all"
+	}
+	hint := m.keyHint(list, press, label)
+	if m.phoneBand() {
+		hint = tapLabel(tapped)
 	}
 	if search := strings.TrimSpace(m.search); search != "" {
 		title = "no matches"
 		hint = subtleStyle.Render("for \"" + search + "\"")
+		press = ""
 	}
 	titleLine := centerLine(
 		lipgloss.NewStyle().Bold(true).Foreground(colorBright).Render(title),
@@ -963,15 +985,15 @@ func (m *Model) emptyRailLines(width, height int) []string {
 	hintLine := centerLine(hint, width)
 	block := []string{titleLine, "", hintLine}
 	if height <= 0 {
-		return block
+		return block, 2, press
 	}
 	if height < len(block) {
-		return block[:height]
+		return block[:height], 2, press
 	}
 	out := make([]string, height)
 	start := (height - len(block)) / 2
 	copy(out[start:], block)
-	return out
+	return out, start + 2, press
 }
 
 // centerLine pads a styled string so its visible text sits in the middle

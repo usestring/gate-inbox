@@ -1059,14 +1059,14 @@ In triage `→` on a finished session opens the next item; every other prompt-ed
 
 ### From a phone
 
-The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own, and so does any width once the device's layout is `mobile`:
+The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own. So does any width, landscape included, on a device named as a phone (see **Name the device** below) or whose layout is `mobile`:
 
 - The list takes the whole width.
 - The machine panel shrinks to one line.
 - The key hints shrink to a row or two.
 - Hints name only keys a phone can send. A phone's client speaks the legacy key encoding from an ASCII keyboard, which has no byte for `ctrl+.` or `ctrl+/` and no key for `§`, so an action bound only to keys like those drops out of the hints. The key map shows it as unbound, ready to bind for the phone alone.
 - The hand-over to the next session that needs you is also on `alt+>`, and triage on `alt+=`, so both have a key a phone sends. Inside a session the footer leads with `ctrl+q` and names the walk as `alt+> next`.
-- When a resize moves the board to another frame (turning the phone, zooming, the keyboard coming up), the status bar names the frame it landed on and the size that decided it.
+- When a resize moves an unnamed device's board to another frame (turning the phone, zooming), the status bar names the frame it landed on and the size that decided it, as in `phone frame 48×25 · ^s layout`. In one panel the notice sits in the rule over the footer, so it covers no session. A device named as a phone keeps its frame at every size, so the keyboard going up and down announces nothing.
 
 **Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q / ctrl+\ back to manager` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
@@ -1113,7 +1113,7 @@ A few dialogs are still answered in the session's own pane: a question with more
 GATE_INBOX_DEVICE=phone tmux attach -t gate
 ```
 
-The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. Set Settings → `layout` to `mobile` there, so pinch-zooming out does not switch the frame to two panels.
+The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. A device whose name contains `phone` (`phone`, `iphone`, `phone-2`) gets the phone frame on the `auto` layout at any width, so turning the phone sideways or pinch-zooming out keeps one panel and phone hints. Any other name can get the same by setting Settings → `layout` to `mobile`.
 
 **Set up the client:**
 

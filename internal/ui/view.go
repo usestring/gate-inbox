@@ -217,7 +217,7 @@ func (m *Model) splitWidths() (int, int) {
 	// terminal wide enough for two. Mobile holds it at any width because a
 	// phone zoomed out has the columns for two panels and the screen for one:
 	// measured, every pinch would swap the frame under the operator.
-	if m.width < minSplitWidth || m.layout == layoutBoard || m.layout == layoutMobile {
+	if m.width < minSplitWidth || m.layout == layoutBoard || m.frameLayout() == layoutMobile {
 		return m.width, 0
 	}
 	ratio := m.split.ratio

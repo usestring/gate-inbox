@@ -22,7 +22,7 @@ const (
 // the frame's top right, so a notice never costs the body a row.
 func (m *Model) statusToast() []string {
 	text := m.statusLine()
-	if text == "" {
+	if text == "" || m.frameNoticeOnRule() {
 		return nil
 	}
 	// The card lives in the content column: it shrinks to its text, and never

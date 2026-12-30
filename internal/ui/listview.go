@@ -1616,6 +1616,10 @@ func (m *Model) renderGroupEntry(entry treeRow, selected bool, width int, pad, g
 	// folded group still reports its subtree without being opened. It is
 	// written in dots rather than words: the counts state the size too.
 	meta := m.groupStatusGlyphs(entry.group)
+	if m.compactRail() && m.phoneKeys() {
+		// See groupchips.go.
+		meta = m.phoneGroupChips(entry.group)
+	}
 	if meta == "" {
 		meta = subtleText("no agents yet")
 	}

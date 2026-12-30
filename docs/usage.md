@@ -1064,6 +1064,7 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - The list takes the whole width.
 - The machine panel shrinks to one line, painted as a band with no rules around it, and the list starts on the screen's first row with no rule over it. At 48x25 that is two more sessions on screen.
 - A group with nothing that needs you (no session waiting, errored or finished), or with no sessions at all, is drawn folded to its header. Its count still shows (`▸ 2 infra  5 agents`). `↵` on the header opens it, and it stays open for the rest of the run. Folding it again by hand stores the fold as usual. A group unfolds by itself once a session in it needs you, and the group holding the cursor's session is never folded. This fold is the phone's view alone: the desk attached to the same board keeps its tree.
+- A group's header counts only what needs you: `◆ 2` waiting, then `✕ 3` errored or dead (one chip, since both wear `✕` on their rows), then `+7` for the rest of its sessions. A group with nothing that needs you reads `5 agents`. The desk keeps a chip per state.
 - The session under the cursor is a band at every height, never a box drawn from thin edge blocks, which a phone font's line spacing breaks up.
 - The question card and the `reply` row sit right under the last session, not at the foot of the screen, so on a tall screen they stay next to the session they are about.
 - The key hints shrink to a row or two.

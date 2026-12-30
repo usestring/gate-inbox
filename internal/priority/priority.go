@@ -14,6 +14,7 @@ package priority
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -77,12 +78,7 @@ func (s Scale) Normalize() Scale {
 
 // raised reports whether t is one of the scale's raised tiers.
 func (s Scale) raised(t Tier) bool {
-	for _, tier := range raisedByWidth[:s.Normalize().Raised] {
-		if tier == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(raisedByWidth[:s.Normalize().Raised], t)
 }
 
 // Tiers is the scale's cycle, highest first: the raised tiers in
@@ -100,23 +96,20 @@ func (s Scale) Tiers() []Tier {
 }
 
 // Clamp maps a stored tier onto the scale. A raised tier the scale lacks
-// reads as the nearest raised tier it has -- an urgent session under a
-// two-tier scale is high, and urgent, high and medium are all high on a
-// one-tier scale -- and a lowered tier past the edge reads as the edge, or
-// as unset on a scale with none. Stored values are left alone, so widening
-// the scale again restores them.
+// reads as high, the one raised tier every scale has and the nearest to
+// whichever is missing -- an urgent session under a two-tier scale is high,
+// and urgent, high and medium are all high on a one-tier scale -- and a
+// lowered tier past the edge reads as the edge, or as unset on a scale with
+// none. Stored values are left alone, so widening the scale again restores
+// them.
 func (s Scale) Clamp(t Tier) Tier {
 	s = s.Normalize()
 	level := t.Level()
 	switch {
+	case level > 0 && s.raised(t):
+		return t
 	case level > 0:
-		nearest, best := t, -1
-		for _, tier := range raisedByWidth[:s.Raised] {
-			if gap := abs(tier.Level() - level); best < 0 || gap < best {
-				nearest, best = tier, gap
-			}
-		}
-		return nearest
+		return High
 	case level < -s.Lowered:
 		level = -s.Lowered
 	}
@@ -155,13 +148,6 @@ func (s Scale) Lower(t Tier) Tier {
 		}
 	}
 	return t
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // Label is the scale as the settings row shows it, e.g. "+2 / -1".

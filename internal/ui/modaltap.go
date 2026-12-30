@@ -319,6 +319,10 @@ func capKeyName(cap string) (string, bool) {
 	}
 	name := strings.Join(parts, "+")
 	if _, ok := keyPressFor(name); !ok {
+		// F2 is printed in capitals and named in lower case.
+		if lower := strings.ToLower(name); lower != name {
+			return capKeyName(lower)
+		}
 		return "", false
 	}
 	return name, true
@@ -405,4 +409,35 @@ func wordAt(line string, x int, names []string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// formGroupRow numbers the group picker's rows under the form's group field,
+// past every field number, so one map holds both.
+const formGroupRow = 1 << 16
+
+// tapFormRows makes the new-session form's rows tap targets: a tap on a
+// field focuses it, a tap on a group in the open group picker picks it, and
+// a second tap on a focused field with a ◂ value ▸ steps the value, back on
+// the ◂ and forward elsewhere. A second tap on a text field does nothing: the
+// keyboard is what fills it.
+func (m *Model) tapFormRows(lines map[int]int) {
+	m.tapModalRows(modalRows{items: lines, selected: m.form.focus,
+		pick: func(item int) {
+			if item >= formGroupRow {
+				m.moveGroupCursor(item - formGroupRow - m.form.groupIndex)
+				return
+			}
+			m.form.focus = item
+			m.formFocus(0)
+		},
+		again: func(x int, line string) string {
+			i := strings.Index(line, "◂")
+			if i < 0 {
+				return ""
+			}
+			if x <= textfmt.Width(line[:i])+1 {
+				return "left"
+			}
+			return "right"
+		}})
 }

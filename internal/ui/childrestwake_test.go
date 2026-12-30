@@ -293,7 +293,6 @@ func TestAnUnrelayedChildRestReturnsItsParentThroughThePollPass(t *testing.T) {
 	if before.Status != status.Idle || !before.Acked {
 		t.Fatalf("seeded parent = %s acked=%v, want idle and acknowledged", before.Status, before.Acked)
 	}
-	time.Sleep(10 * time.Millisecond)
 
 	refresh()
 	if row := get(child.ID); row.Status != status.Finished {

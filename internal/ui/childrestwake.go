@@ -16,9 +16,9 @@ import (
 // stops, the overlay lifts and the parent reads idle and acknowledged again:
 // already seen, so never news, and the child is not handed over either,
 // because a live parent takes its children's results (see triageHandable).
-// Nobody heard about the result: in the week to 2026-12-30, 26 parents rested
-// more than two hours after a child stopped until a person happened to prompt
-// them.
+// Nobody heard about the result. In the week to 2026-12-30, 26 parents sat
+// resting more than two hours after a child stopped, until a person happened
+// to prompt them; that counts every cause, and this is one.
 //
 // So the pass that sees the child come to rest takes back the parent's
 // acknowledgement and stores it finished, which is what it would read had

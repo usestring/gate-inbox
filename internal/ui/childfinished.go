@@ -80,7 +80,9 @@ func endsATurn(body string) bool {
 // (see store.queueChildRest).
 func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRest {
 	ending, atRest := restRelay[newStatus]
-	if !atRest {
+	// With rests off nothing is sent, so the checks below, which read the
+	// store and the hooks' files, would be paid for nothing.
+	if !atRest || !p.delivery.RelaysChildRests() {
 		return nil
 	}
 	// Background is a turn ending only when a turn was running. A resting

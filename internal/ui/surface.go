@@ -229,6 +229,23 @@ func (m *Model) boundedRuleRow(paneWidth, width int, edge string) string {
 		paint(first, 1, panelHex()) + paint(interior, paneWidth-1, panelHex()) + last
 }
 
+// paneEdgeCell is one row of the one-panel frame's left column: a space
+// painted in the row's tone. railEdgeCell's foreground block is right for a
+// last column, whose window margin should keep the terminal's background,
+// but on the left of a phone's single panel it drew a full-height bar
+// wherever the terminal renders a foreground colour unlike the same
+// background -- Termius and iTerm both adjust foregrounds for contrast. A
+// painted space reads as the panel's own first cell in every terminal.
+func paneEdgeCell(fill string) string {
+	key := "pad:" + fill
+	if out, ok := edgeCellCache[key]; ok {
+		return out
+	}
+	out := paint(" ", 1, fill)
+	edgeCellCache[key] = out
+	return out
+}
+
 // railEdgeCell is one row of the pane's last column, drawn as a foreground
 // block in the row's own tone rather than as cell background. The window
 // margin beside it inherits the cell's background — the terminal's own —

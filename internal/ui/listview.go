@@ -161,7 +161,7 @@ func (m *Model) viewOnePaneRows(bodyHeight int, footer string) []string {
 		if i < len(rows) && rows[i].tone != "" {
 			cell = rows[i].tone
 		}
-		edge[i] = railEdgeCell(cell)
+		edge[i] = paneEdgeCell(cell)
 	}
 
 	// There is no seam to decorate, so the caps fall back to the plain rule --
@@ -489,17 +489,36 @@ func (m *Model) promptLines(width int) []string {
 		return nil
 	}
 	lines := []string{pad + subtleStyle.Render("prompt")}
+	// A phone's rail is its whole screen, and a launch prompt wrapped at 48
+	// columns ran to a dozen rows under the list. There it keeps a glance's
+	// worth: phonePromptRows rows, the last ending on an ellipsis.
+	type promptRow struct {
+		text  string
+		first bool
+	}
+	var rows []promptRow
 	for _, wrapped := range m.promptWrap.rows(opening, room) {
 		for j, line := range wrapped {
-			lead := "  "
-			if j == 0 {
-				lead = subtleStyle.Render("❯ ")
-			}
-			lines = append(lines, pad+lead+valueStyle.Render(line))
+			rows = append(rows, promptRow{text: line, first: j == 0})
 		}
+	}
+	if m.phoneKeys() && len(rows) > phonePromptRows {
+		rows = rows[:phonePromptRows]
+		last := &rows[len(rows)-1]
+		last.text = textfmt.TruncateWidth(last.text, room-1, "") + "…"
+	}
+	for _, row := range rows {
+		lead := "  "
+		if row.first {
+			lead = subtleStyle.Render("❯ ")
+		}
+		lines = append(lines, pad+lead+valueStyle.Render(row.text))
 	}
 	return lines
 }
+
+// phonePromptRows caps the selected session's launch prompt on a phone.
+const phonePromptRows = 2
 
 // railFactLabelWidth is the column every label in a rail identity block
 // (session or group) is padded to, so the values under it line up.

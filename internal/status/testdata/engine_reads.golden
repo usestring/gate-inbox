@@ -640,6 +640,7 @@ testdata/claude-2.1.335-transient-connection-lost.txt	strip	claude	match=errored
 testdata/claude-2.1.335-transient-mid-response.txt	strip	claude	match=errored/true region=true/1d2bf0c9 scope=e8f89d25 endedOnError=true turn=finished/true	others=d09f804d
 testdata/claude-2.1.335-transient-server-error.txt	strip	claude	match=errored/true region=true/231feb6a scope=e8f89d25 endedOnError=true turn=finished/true	others=c4cb9d27
 testdata/claude-2.1.335-transient-timed-out.txt	strip	claude	match=errored/true region=true/12b07800 scope=e8f89d25 endedOnError=true turn=finished/true	others=7756065b
+testdata/claude-2.1.358-add-directory.txt	strip	claude	match=waiting/true rule=waiting/true region=true/- typing=waiting delivery=waiting scope=c3ba4d8f	others=85ec13d7
 testdata/claude-2.1.358-idle-compaction-shell.txt	strip	claude	match=working/true region=true/cd89df45 rest=finished/true settle=background/true settleOld=finished/true scope=8774a13c busy=1cf4117e/true turn=finished/true	others=1243b5e3
 testdata/claude-askuserquestion-multi.txt	strip	claude	match=waiting/true rule=waiting/true region=true/e07a78ce typing=waiting delivery=waiting scope=73d3a681	others=725da6fb
 testdata/claude-askuserquestion-multiselect.txt	strip	claude	match=waiting/true rule=waiting/true region=true/dfc45b6d typing=waiting delivery=waiting scope=9c9c21c4	others=218c663b

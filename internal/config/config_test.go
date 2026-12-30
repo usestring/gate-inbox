@@ -875,15 +875,16 @@ rules = [
 
 // A user who already wrote a pattern covering the dialog keeps theirs,
 // since a second rule for the same thing is noise they did not ask for.
+// Covering it means in either case, as 2.1.341 lowercases the legend.
 func TestLoadDirKeepsAnExistingQuestionDialogRule(t *testing.T) {
 	dir := t.TempDir()
 	legacy := `
 [tools.claude]
 command = "claude"
 rules = [
-  { state = "waiting", pattern = "Enter to select" },
+  { state = "waiting", pattern = "(?i)Enter to select" },
   { state = "waiting", pattern = "Ready to submit" },
-  { state = "waiting", pattern = "Enter to submit" },
+  { state = "waiting", pattern = "(?i)Enter to submit" },
   { state = "working", pattern = "esc to interrupt" },
 ]
 `

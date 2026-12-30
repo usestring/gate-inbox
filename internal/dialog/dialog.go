@@ -51,8 +51,9 @@ var askLegend = regexp.MustCompile(
 // askConfirm is a 2.1.339 multi-select's legend on its free-text and Submit
 // rows at a width that drops the navigation segment: "Enter to confirm · Esc
 // to cancel", the same words an older permission prompt closes with. Only
-// the boxes in front of the choices say it is a question.
-var askConfirm = regexp.MustCompile(`^[ \x{A0}]*Enter to confirm\b`)
+// the boxes in front of the choices say it is a question. Either case, as
+// 2.1.358 lowercases it.
+var askConfirm = regexp.MustCompile(`^[ \x{A0}]*[Ee]nter to confirm\b`)
 
 // askEditsText is the legend segment Claude Code adds while the cursor is on
 // a free-text row, which is how that row is found once words typed into it

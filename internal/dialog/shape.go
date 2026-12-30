@@ -53,10 +53,11 @@ var (
 	// what separates it from askLegend: a permission prompt confirms, and
 	// AskUserQuestion selects. Claude Code 2.1.284 closes its permission prompt
 	// with "Esc to cancel · Tab to amend" and no Enter at all; amending is
-	// something only a command awaiting approval offers.
+	// something only a command awaiting approval offers. Claude Code 2.1.358
+	// lowercases the key names ("enter to confirm · esc to cancel").
 	approvalLegend = regexp.MustCompile(
-		`(?m)^[ \x{A0}]*(?:Enter to confirm\b[^\n]*Esc to cancel|Press enter to confirm or esc to cancel|` +
-			`Esc to cancel \x{B7} Tab to amend\b[^\n]*)[ \x{A0}]*$`)
+		`(?m)^[ \x{A0}]*(?:[Ee]nter to confirm\b[^\n]*[Ee]sc to cancel|Press enter to confirm or esc to cancel|` +
+			`[Ee]sc to cancel \x{B7} [Tt]ab to amend\b[^\n]*)[ \x{A0}]*$`)
 
 	// standingLegend is the closing legend of any dialog, read or not: key
 	// segments joined by middle dots, one of them Esc or Enter doing what a

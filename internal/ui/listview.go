@@ -436,6 +436,10 @@ func (m *Model) sessionRailLines(rows []contentLine, width, listHeight int) []co
 			rows = append(rows, field)
 		}
 	}
+	// On a phone the list opens on what needs the operator: see needsyou.go.
+	if line, ok := m.needsYouLine(width); ok && room(1) {
+		rows = append(rows, line)
+	}
 	// The list starts straight under the pane's top edge; the empty state
 	// centers itself in the full list area instead. Every filter the rail is
 	// under gets a badge here, since a narrowed list cannot show what it is

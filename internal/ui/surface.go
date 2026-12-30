@@ -481,6 +481,9 @@ type contentLine struct {
 	// replies are the phone reply bar's tap targets on this row: see
 	// replybar.go. A pointer keeps the line comparable.
 	replies *[]replySpan
+	// needsYou marks the phone list's needs-you strip, which a tap walks:
+	// see needsyou.go.
+	needsYou bool
 }
 
 // paintContent paints a content column, leaving raw rows unfilled. A frame

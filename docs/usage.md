@@ -1062,7 +1062,9 @@ In triage `→` on a finished session opens the next item; every other prompt-ed
 The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own. So does any width, landscape included, on a device named as a phone (see **Name the device** below) or whose layout is `mobile`:
 
 - The list takes the whole width.
-- The machine panel shrinks to one line.
+- The machine panel shrinks to one line, painted as a band with no rules around it, and the list starts on the screen's first row with no rule over it. At 48x25 that is two more sessions on screen.
+- The session under the cursor is a band at every height, never a box drawn from thin edge blocks, which a phone font's line spacing breaks up.
+- The question card and the `reply` row sit right under the last session, not at the foot of the screen, so on a tall screen they stay next to the session they are about.
 - The key hints shrink to a row or two.
 - Hints name only keys a phone can send. A phone's client speaks the legacy key encoding from an ASCII keyboard, which has no byte for `ctrl+.` or `ctrl+/` and no key for `§`, so an action bound only to keys like those drops out of the hints. The key map shows it as unbound, ready to bind for the phone alone.
 - The hand-over to the next session that needs you is also on `alt+>`, and triage on `alt+=`, so both have a key a phone sends. Inside a session the footer reads `ctrl+q back · alt+> next`; the rule over the pane names the scroll.

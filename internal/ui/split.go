@@ -140,7 +140,12 @@ func (m *Model) nudgeSplit(delta int) {
 // listChromeRows is the number of rows above the sessions/content body: the
 // rule that opens the rail/content columns. Shared by View and bodyYRange so
 // hit-testing cannot drift from paint.
-func (m *Model) listChromeRows() int { return 1 }
+func (m *Model) listChromeRows() int {
+	if m.bareTop() {
+		return 0
+	}
+	return 1
+}
 
 // listBodyHeight is the vertical budget for the sessions/sidebar panels.
 // Matches View: height - (header, seam, footer). Notices float over the body

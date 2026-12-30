@@ -946,3 +946,21 @@ func (m *Model) inBox() bool {
 	return (m.mode != modeList && m.mode != modeFocus) ||
 		m.searching || m.quick.active || m.legendPeek.visible
 }
+
+// tapAgentPickRows makes the CLI names on the given body lines tap targets:
+// a tap picks a CLI, and a tap on the picked one starts it, as ↵ would.
+func (m *Model) tapAgentPickRows(words map[int]bool) {
+	names := m.agentPick.names
+	startable := m.agentPickMatches()
+	m.tapModalRows(modalRows{words: words, selected: m.agentPick.index,
+		at: func(x int, line string) (int, bool) { return wordAt(line, x, names) },
+		pick: func(i int) {
+			if !slices.Contains(startable, names[i]) {
+				m.errBar.text = names[i] + " cannot start here"
+				return
+			}
+			m.agentPick.touched = true
+			m.setAgentPick(names[i])
+			m.refitPick()
+		}})
+}

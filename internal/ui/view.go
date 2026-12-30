@@ -96,6 +96,7 @@ func (m *Model) paint() (string, bool) {
 	// paint's few hundred microseconds.
 	started := loopNow()
 	m.painting, m.frameListed, m.frameAgents = true, nil, nil
+	m.modalHit, m.modalPending = modalHitMap{}, modalRows{}
 	m.frameDue = time.Time{}
 	m.workMemo = map[string][]workRow{}
 	releaseLineage := m.holdLineage()

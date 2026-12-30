@@ -296,6 +296,9 @@ func (h railHitMap) sessionAt(x, y int) string {
 }
 
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if model, cmd, handled := m.handleModalMouse(msg); handled {
+		return model, cmd
+	}
 	if m.mode == modeRemoteSessions {
 		return m, nil
 	}

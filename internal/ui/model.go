@@ -352,6 +352,9 @@ type Model struct {
 	// that warning was put on the bar as.
 	openHeld     string
 	openHeldText string
+	// quitArmed is a phone's quit waiting for its second press; see
+	// quitarm.go.
+	quitArmed quitArm
 
 	// setSnapshots writes pane captures before archive or kill takes the
 	// windows; a seam so snapshot failures can be exercised without a broken

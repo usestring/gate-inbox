@@ -180,9 +180,13 @@ func TestTheOpeningBlockYieldsToGroupsAndShortRails(t *testing.T) {
 		t.Fatalf("a group row's opening carries a prompt section: %q", blocks[1])
 	}
 
+	// A phone's machine line is a band with no rule over it, so the short
+	// rail's blocks are counted by what they hold, not by the rules.
 	short := fleetModel(t, 30, 45, 20)
-	if blocks := railBlocks(short, 44); len(blocks) != 2 {
-		t.Fatalf("a short rail grew an opening block: %d blocks", len(blocks))
+	for _, block := range railBlocks(short, 44) {
+		if strings.Contains(strings.Join(block, "\n"), "▾ details") {
+			t.Fatalf("a short rail grew an opening block: %q", block)
+		}
 	}
 }
 

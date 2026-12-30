@@ -195,6 +195,15 @@ func (m *Model) reviveSelected() (tea.Model, tea.Cmd) {
 		m.mode = modeConfirmDelete
 		return m, nil
 	}
+	// A child filed away under a parent still on the list was finished with
+	// on its own, so only a parent that is itself archived brings its
+	// archived children back.
+	if !entry.sess.Archived {
+		if set, err = m.sessionAndListedChildren(entry.sess); err != nil {
+			m.errBar.text = err.Error()
+			return m, nil
+		}
+	}
 	if len(set) > 1 && dead {
 		m.confirm = confirmTarget{
 			action:   actionRevive,
@@ -1578,6 +1587,16 @@ func (td teardown) pruneOrphanHookFiles() error {
 
 func (m *Model) sessionAndChildren(sess store.Session) ([]store.Session, error) {
 	rows, err := m.store.ListSessions(true)
+	if err != nil {
+		return nil, err
+	}
+	return withNested(sess, rows), nil
+}
+
+// sessionAndListedChildren is sessionAndChildren without the archived rows,
+// or anything nested under one.
+func (m *Model) sessionAndListedChildren(sess store.Session) ([]store.Session, error) {
+	rows, err := m.store.ListSessions(false)
 	if err != nil {
 		return nil, err
 	}

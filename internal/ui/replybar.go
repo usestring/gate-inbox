@@ -75,8 +75,15 @@ func (m *Model) replyBarLine(width int) (contentLine, bool) {
 	text := pad + subtleStyle.Render(head)
 	armed := m.replyArmed()
 	var spans []replySpan
+	// With the hotkey menu open the row is the menu: a phone has no preview
+	// to draw it in, so each reply carries the letter that sends it.
+	lettered := m.quick.active && !m.quick.launch
 	for _, snip := range m.snips.Snippets {
 		label := snip.Title()
+		letter := ""
+		if lettered && snip.Key != "" {
+			letter = snip.Key + " "
+		}
 		style := legendLabelStyle
 		if armed.sessionID == sess.ID && armed.key == snip.Key {
 			label = "tap again: " + label
@@ -86,7 +93,7 @@ func (m *Model) replyBarLine(width int) (contentLine, bool) {
 		if len(spans) > 0 {
 			lead = sep
 		}
-		w := textfmt.Width(lead) + textfmt.Width(label)
+		w := textfmt.Width(lead) + textfmt.Width(letter) + textfmt.Width(label)
 		if col+w > room {
 			// An armed reply that would fall off the end still has to say
 			// what the next tap sends, so it is the one that stays.
@@ -96,9 +103,13 @@ func (m *Model) replyBarLine(width int) (contentLine, bool) {
 			text += subtleStyle.Render(lead)
 			col += textfmt.Width(lead)
 		}
+		if letter != "" {
+			text += keyStyle.Render(letter)
+		}
 		text += style.Render(label)
-		spans = append(spans, replySpan{from: col, to: col + textfmt.Width(label), key: snip.Key})
-		col += textfmt.Width(label)
+		end := col + textfmt.Width(letter) + textfmt.Width(label)
+		spans = append(spans, replySpan{from: col, to: end, key: snip.Key})
+		col = end
 	}
 	if len(spans) == 0 {
 		return contentLine{}, false

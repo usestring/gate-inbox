@@ -207,7 +207,7 @@ func NewProfileServer(configDir, sessionID, version string, extensions []extensi
 	} else {
 		instructions = withSteering(instructions, steering, namingAsks(configDir))
 	}
-	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions, instructions)
+	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions, instructions, childRelayNote(delivery(configDir)))
 	extensionCore := registerExtensions(server, registry, extension.SessionContext{
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),

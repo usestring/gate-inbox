@@ -129,6 +129,45 @@ func TestPriorityChangeRewritesTheCompactWindow(t *testing.T) {
 	}
 }
 
+// autoCompactEnabled rides beside the window on every pass: written with it,
+// put back into a file that lost it, and taken out on the next pass when the
+// tool's auto_compact_enabled is turned off, the window staying as it was.
+func TestCompactPassKeepsAutoCompactEnabledInStep(t *testing.T) {
+	m := buildModel(t)
+	seedTriageFleet(t, m)
+	m.poller.compactTools = compactWindowTools(10 * time.Minute)
+	compactClock(m)
+	const id = "s1"
+	if err := m.store.SetPriority(id, priority.Urgent); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() { m.poller.syncCompactWindows([]store.Session{storedRow(t, m, id)}, nil) }
+	check := func(step string, wantEnabled bool) {
+		t.Helper()
+		window, enabled, err := m.hooks.SessionAutoCompact(id)
+		if err != nil || window != 600000 || enabled != wantEnabled {
+			t.Fatalf("%s: window %d, autoCompactEnabled %v (err %v); want 600000, %v", step, window, enabled, err, wantEnabled)
+		}
+	}
+
+	sync()
+	check("written", true)
+
+	// A file from before the key existed carries the window alone.
+	if err := m.hooks.SetSessionAutoCompact(id, 600000, false); err != nil {
+		t.Fatal(err)
+	}
+	sync()
+	check("an old file", true)
+
+	off := false
+	tool := m.poller.compactTools["claude"]
+	tool.AutoCompactEnabled = &off
+	m.poller.compactTools["claude"] = tool
+	sync()
+	check("opted out", false)
+}
+
 // A drop waits out the delay, for the window here and for the tier
 // extensions read off the pass alike, survives a board restart with the time
 // it began, and a tier put back up before it runs out drops it.

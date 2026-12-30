@@ -30,6 +30,9 @@ func TestCompactWindowIsOffByDefault(t *testing.T) {
 	if !strings.Contains(defaultConfig, "# default_compact_window = 400000\n") {
 		t.Fatal("default config does not document default_compact_window")
 	}
+	if !strings.Contains(defaultConfig, "# auto_compact_enabled = false\n") {
+		t.Fatal("default config does not document auto_compact_enabled")
+	}
 }
 
 // default_compact_window sizes every session its tier's entry does not: a

@@ -9,6 +9,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // The kinds are distinguishable on the screen, and the status rules already
@@ -171,6 +175,13 @@ func Inspect(pane string) (Dialog, bool) {
 	// older dialog's text below it, and the choices being answered are the
 	// ones this legend belongs to.
 	head := unboxPreview(pane[:legend[0]])
+	// The pane's width, read off its widest row, is what tells a row the
+	// terminal folded from one the agent ended. An unboxed preview's rows are
+	// cut at the box's column, not at the pane's edge, so they say nothing.
+	margin := 0
+	if head == pane[:legend[0]] {
+		margin = widestRow(head)
+	}
 	matches, first := dialogOptions(head)
 	if len(matches) < 2 {
 		// One choice is not a choice, and none means the options scrolled
@@ -248,7 +259,7 @@ func Inspect(pane string) (Dialog, bool) {
 		return Dialog{}, false
 	}
 	dialog.Steps, dialog.Answered = countSteps(head)
-	dialog.Prompt = dialogPrompt(head, first)
+	dialog.Prompt = dialogPrompt(head, first, margin)
 	return dialog, true
 }
 
@@ -326,7 +337,12 @@ func countSteps(head string) (steps, answered int) {
 // dialogPrompt is the prose above the first option, which is the question
 // itself. Bounded to the last few lines: the pane above it is the turn that
 // led here, and the manager already has that as last_turn.
-func dialogPrompt(head string, first []int) string {
+//
+// A row that runs to the pane's margin and stops mid-word is one the
+// terminal folded, and the row under it is the rest of that word: the two
+// are joined with nothing between them, so the card does not read "th e PR".
+// margin is the pane's width, or 0 when it is not known.
+func dialogPrompt(head string, first []int, margin int) string {
 	if first == nil {
 		return ""
 	}
@@ -348,7 +364,9 @@ func dialogPrompt(head string, first []int) string {
 		lines = lines[len(lines)-keep:]
 	}
 	kept := make([]string, 0, len(lines))
+	folded := false
 	for _, line := range lines {
+		raw := line
 		// A several-question dialog draws a bar down the left of the first
 		// question's text; it is chrome, like the checkbox on a choice.
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "\u2502"))
@@ -357,12 +375,17 @@ func dialogPrompt(head string, first []int) string {
 		// what is above them is the conversation, not the question.
 		if askStepper.MatchString(line) || strings.HasPrefix(line, "\u2610 ") ||
 			(line != "" && strings.Trim(line, "\u2500") == "") {
-			kept = kept[:0]
+			kept, folded = kept[:0], false
 			continue
 		}
 		if line != "" {
-			kept = append(kept, line)
+			if folded && len(kept) > 0 && startsWord(line) {
+				kept[len(kept)-1] += line
+			} else {
+				kept = append(kept, line)
+			}
 		}
+		folded = line != "" && foldedRow(raw, margin)
 	}
 	return strings.Join(kept, "\n")
 }
@@ -634,3 +657,35 @@ func AnswerKeys(dialog Dialog, answer string) ([]string, error) {
 	}
 	return SelectKeys(dialog.Cursor, dialog.Choose(answer)), nil
 }
+
+// foldedRowMin is the narrowest pane the fold rule trusts: below it, a row
+// that fills the width is as likely to be a short line as a folded one.
+const foldedRowMin = 20
+
+// widestRow is the display width of the widest row in text.
+func widestRow(text string) int {
+	widest := 0
+	for _, row := range strings.Split(text, "\n") {
+		widest = max(widest, ansi.StringWidth(row))
+	}
+	return widest
+}
+
+// foldedRow reports whether row runs to the margin and ends inside a word,
+// which is how a row the terminal folded looks.
+func foldedRow(row string, margin int) bool {
+	if margin < foldedRowMin || ansi.StringWidth(row) < margin {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(row)
+	return isWordRune(last)
+}
+
+// startsWord reports whether row starts with a letter or digit, so it can be
+// the rest of a word folded off the row above.
+func startsWord(row string) bool {
+	first, _ := utf8.DecodeRuneInString(row)
+	return isWordRune(first)
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

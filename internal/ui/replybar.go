@@ -141,6 +141,9 @@ func (m *Model) tapReply(key string) tea.Cmd {
 		m.replyArm = replyArm{sessionID: sess.ID, key: key, until: m.now().Add(askArmWindow)}
 		return m.armAskExpiry()
 	}
+	if m.tapBounced(armed.until) {
+		return nil
+	}
 	m.replyArm = replyArm{}
 	_, cmd := m.sendSnippetToSelected(m.snips.Snippets[i])
 	return cmd

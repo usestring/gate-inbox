@@ -160,12 +160,23 @@ func TestTappingAQuickActionSelectsThenRuns(t *testing.T) {
 func TestTappingASettingsRow(t *testing.T) {
 	m := phoneModal(t, func(m *Model) { m.openSettings() })
 	before := m.settings.field
-	var line, field int
-	for l, f := range m.modalHit.rows.items {
-		if f != before && settingsTapAgain(f)(0, "") == "right" {
-			line, field = l, f
-			break
+	// Walk the body top down, not the map: a map's order is random, and it
+	// once landed on the row under "more below" (a page turn, not a row) or on
+	// one with nothing to step to.
+	frame := strings.Split(ansi.Strip(m.lastFrame), "\n")
+	line, field := -1, 0
+	for l := 0; l < m.modalHit.bodyN && line < 0; l++ {
+		f, ok := m.modalHit.rows.items[l]
+		y := m.modalHit.bodyY + l
+		if !ok || f == before || settingsTapAgain(f)(0, "") != "right" || y >= len(frame) {
+			continue
 		}
+		if text := frame[y]; strings.Contains(text, "◂") && !strings.Contains(text, "more") && !strings.Contains(text, "(no ") {
+			line, field = l, f
+		}
+	}
+	if line < 0 {
+		t.Fatalf("no settings row to tap:\n%s", ansi.Strip(m.lastFrame))
 	}
 	y := m.modalHit.bodyY + line
 	tapCell(m, m.modalHit.x+8, y)

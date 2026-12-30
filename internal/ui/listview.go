@@ -1387,6 +1387,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 			glyphOnly = true
 		}
 	}
+	// An armed row says what its second tap does, where the eye already is.
+	if selected && m.rowArmed(sess.ID) {
+		meta = accentStyle.Render(rowTapCue)
+		glyphOnly = true
+	}
 	indent := metaIndent(pad, trail) + spaces(m.railFoldReserve())
 
 	// The badge is the folded reading of the rows underneath; once they are
@@ -1628,6 +1633,10 @@ func (m *Model) renderGroupEntry(entry treeRow, selected bool, width int, pad, g
 	// folded group still reports its subtree without being opened. It is
 	// written in dots rather than words: the counts state the size too.
 	meta := m.groupStatusGlyphs(entry.group)
+	if m.compactRail() && m.phoneKeys() {
+		// See groupchips.go.
+		meta = m.phoneGroupChips(entry.group)
+	}
 	if meta == "" {
 		meta = subtleText("no agents yet")
 	}

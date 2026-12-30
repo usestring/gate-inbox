@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,19 +31,20 @@ func TestCreateSessionDescribesTheRelaysThatAreOn(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[delivery]\n"+tc.delivery), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			listed, err := connect(t, dir, "abc123").ListTools(context.Background(), &mcp.ListToolsParams{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, tool := range listed.Tools {
-				if tool.Name == "create_session" {
-					if !strings.Contains(tool.Description, tc.want) {
-						t.Fatalf("description lacks %q: %s", tc.want, tool.Description)
-					}
-					return
+			for _, profile := range []Profile{ProfileAll, ProfileCore} {
+				server := NewProfileServer(dir, "abc123", "test", nil, "", profile)
+				listed, err := connectServer(t, server).ListTools(context.Background(), &mcp.ListToolsParams{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == "create_session" })
+				if i < 0 {
+					t.Fatalf("profile %v does not serve create_session", profile)
+				}
+				if got := listed.Tools[i].Description; !strings.Contains(got, tc.want) {
+					t.Errorf("profile %v: description lacks %q: %s", profile, tc.want, got)
 				}
 			}
-			t.Fatal("create_session is not served")
 		})
 	}
 }

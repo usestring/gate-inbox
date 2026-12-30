@@ -474,7 +474,7 @@ func NewServer(configDir, sessionID, version string, extensions []extension.Exte
 	sessions := sessioncmd.NewSessions(configDir, words)
 	registry, notes := configureExtensions(configDir, extensions)
 	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions,
-		withExtensionNotes(withSteering(serverInstructions, steering, namingAsks(configDir)), notes))
+		withExtensionNotes(withSteering(serverInstructions, steering, namingAsks(configDir)), notes), childRelayNote(delivery(configDir)))
 	registerExtensions(server, registry, extension.SessionContext{
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),
@@ -520,14 +520,22 @@ func namingAsks(configDir string) bool {
 	return err == nil && cfg.Naming.Asks()
 }
 
+// delivery is configDir's [delivery] settings, or the defaults, which relay
+// everything, when the config cannot be read.
+func delivery(configDir string) config.Delivery {
+	cfg, err := config.LoadDir(configDir)
+	if err != nil {
+		return config.Delivery{}
+	}
+	return cfg.Delivery
+}
+
 // childRelayNote is the clause of create_session's description on what the
 // board sends the caller about its child, which [delivery] can turn off. A
 // caller promised news that never comes waits for it while the child sits
 // stopped.
-func childRelayNote(configDir string) string {
-	// An unreadable config reads as the defaults, which relay.
-	cfg, _ := config.LoadDir(configDir)
-	dialogs, rests := cfg.Delivery.RelaysChildDialogs(), cfg.Delivery.RelaysChildRests()
+func childRelayNote(d config.Delivery) string {
+	dialogs, rests := d.RelaysChildDialogs(), d.RelaysChildRests()
 	switch {
 	case dialogs && rests:
 		return "; its questions, rests and finishes are relayed here"
@@ -642,10 +650,10 @@ func registeredToolNames(server *mcp.Server) ([]string, error) {
 }
 
 func newServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands) *mcp.Server {
-	return buildServer(configDir, sessionID, version, terminals, sessions, serverInstructions)
+	return buildServer(configDir, sessionID, version, terminals, sessions, serverInstructions, childRelayNote(config.Delivery{}))
 }
 
-func buildServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands, instructions string) *mcp.Server {
+func buildServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands, instructions, childRelays string) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: mcpreg.ServerName, Version: version},
 		&mcp.ServerOptions{Instructions: instructions},
@@ -816,7 +824,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "create_session",
-		Description: "Start another agent CLI as your child session with a task" + childRelayNote(configDir) + ". " +
+		Description: "Start another agent CLI as your child session with a task" + childRelays + ". " +
 			"It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. " +
 			"In a shared repo, give it its own checkout. Leave nest alone for a fan-out and never create a group for one. " +
 			"Follow it with read_session or wait_for_session.",

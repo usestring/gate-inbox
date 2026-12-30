@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -150,5 +151,59 @@ func TestReviveConfirmRoundTripsAndFailsSafe(t *testing.T) {
 	}
 	if got := storedConfirmAsk(m.store, reviveConfirmSetting); got != confirmAlways {
 		t.Fatalf("an unknown value read as %q, want %q", got, confirmAlways)
+	}
+}
+
+// Children archived on their own stay archived when their dead parent is
+// revived, whether or not a listed child comes along with it. A parent that
+// is itself archived brings its archived children back.
+func TestReviveLeavesArchivedChildrenFiled(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		archiveParent, archiveBoth bool
+		wantLive                   []string
+	}{
+		{name: "one child archived", wantLive: []string{"parent", "kid-two"}},
+		{name: "every child archived", archiveBoth: true, wantLive: []string{"parent"}},
+		{name: "parent archived too", archiveParent: true, archiveBoth: true, wantLive: []string{"parent", "kid-one", "kid-two"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			m.cfg.Relaunch.ConfirmAbove = 10
+			m.reviveConfirm = confirmNever
+			family := deadFamily(t, m)
+			archive := []store.Session{family[1]}
+			if tc.archiveBoth {
+				archive = append(archive, family[2])
+			}
+			if tc.archiveParent {
+				archive = append(archive, family[0])
+				m.showArchived = true
+			}
+			for _, sess := range archive {
+				if err := m.store.SetArchived(sess.ID, true); err != nil {
+					t.Fatalf("archive %s: %v", sess.Name, err)
+				}
+			}
+			m.applyCmd(t, m.refreshCmd())
+			m.selectSessionRow(t, "parent")
+
+			updated, cmd := m.reviveSelected()
+			*m = *updated.(*Model)
+			if m.bulk != nil {
+				m.drainBulk(t, cmd)
+			} else {
+				m.applyCmd(t, cmd)
+			}
+			var live []string
+			for _, sess := range family {
+				if m.tmux.Exists(sess.ID) {
+					live = append(live, sess.Name)
+				}
+			}
+			if !slices.Equal(live, tc.wantLive) {
+				t.Fatalf("revived %v, want %v; status %q", live, tc.wantLive, m.errBar.text)
+			}
+		})
 	}
 }

@@ -1202,6 +1202,10 @@ type errBar struct {
 	done  string
 	shown string
 	age   int
+	// frame is the layout notice while it is the one on the bar (see
+	// announceLayoutFrame). A one-panel frame draws it on the rule over the
+	// footer instead of floating it over the list's first rows.
+	frame string
 }
 
 // worked reports whether the message on the bar is an action that went

@@ -170,7 +170,11 @@ func (m *Model) viewOnePaneRows(bodyHeight int, footer string) []string {
 		frame = append(frame, m.topRule(m.width, m.width))
 	}
 	frame = append(frame, joinColumns(edge, paintContent(m.paints(), rows, paneWidth, bodyHeight, tone))...)
-	frame = append(frame, m.boundedRuleRow(m.width, m.width, "▄"))
+	if m.frameNoticeOnRule() {
+		frame = append(frame, m.frameNoticeRule(m.width))
+	} else {
+		frame = append(frame, m.boundedRuleRow(m.width, m.width, "▄"))
+	}
 	for _, line := range splitLines(footer) {
 		frame = append(frame, m.paints().paint(line, m.width, backdropHex()))
 	}

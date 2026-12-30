@@ -253,3 +253,29 @@ func TestTappingACLIInTheNewSessionBoxPicksIt(t *testing.T) {
 	}
 	t.Fatalf("%q is not listed:\n%s", other, ansi.Strip(m.lastFrame))
 }
+
+// A tap on a form field focuses it; a tap beside the form keeps it open.
+func TestTappingAFormFieldFocusesIt(t *testing.T) {
+	m := phoneModal(t, func(m *Model) { m.openForm() })
+	if m.mode != modeForm {
+		t.Fatalf("mode %v, want the form", m.mode)
+	}
+	tapModalText(t, m, "name")
+	if m.form.focus != fieldName {
+		t.Fatalf("a tap on name focused field %d", m.form.focus)
+	}
+	tapModalText(t, m, "group")
+	if m.form.focus != fieldGroup {
+		t.Fatalf("a tap on group focused field %d", m.form.focus)
+	}
+	tapCell(m, 0, 0)
+	if m.mode != modeForm && m.modalHit.y > 0 {
+		t.Fatal("a tap beside the form closed it")
+	}
+}
+
+func TestCapKeyAtReadsFunctionKeys(t *testing.T) {
+	if got, ok := capKeyAt("F2", 0); !ok || got != "f2" {
+		t.Fatalf("F2 spelled %q ok=%v", got, ok)
+	}
+}

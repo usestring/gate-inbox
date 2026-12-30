@@ -57,11 +57,15 @@ func (m *Model) tapHint(click tea.MouseClickMsg) (tea.Model, tea.Cmd, bool) {
 	if m.mode == modeFocus {
 		ctx = keymap.ContextFocus
 	}
-	hit, ok := hintAt(ansi.Strip(lines[click.Y]), click.X, m.tapCaps(ctx))
+	caps := m.tapCaps(ctx)
+	if m.searching && m.mode == modeList {
+		caps = searchCaps
+	}
+	hit, ok := hintAt(ansi.Strip(lines[click.Y]), click.X, caps)
 	if !ok {
 		return m, nil, false
 	}
-	if action, bound := m.km().Action(ctx, hit.key); bound && tapRefused[action] {
+	if action, bound := m.km().Action(ctx, hit.key); bound && tapRefused[action] && !m.searching {
 		m.errBar.text = "a tap does not run " + strings.ReplaceAll(string(action), "_", " ") + "; press " + hit.cap
 		return m, nil, true
 	}

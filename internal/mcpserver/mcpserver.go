@@ -520,6 +520,26 @@ func namingAsks(configDir string) bool {
 	return err == nil && cfg.Naming.Asks()
 }
 
+// childRelayNote is the clause of create_session's description on what the
+// board sends the caller about its child, which [delivery] can turn off. A
+// caller promised news that never comes waits for it while the child sits
+// stopped.
+func childRelayNote(configDir string) string {
+	// An unreadable config reads as the defaults, which relay.
+	cfg, _ := config.LoadDir(configDir)
+	dialogs, rests := cfg.Delivery.RelaysChildDialogs(), cfg.Delivery.RelaysChildRests()
+	switch {
+	case dialogs && rests:
+		return "; its questions, rests and finishes are relayed here"
+	case dialogs:
+		return "; its questions are relayed here, its rests and finishes are not, so check on it"
+	case rests:
+		return "; its rests and finishes are relayed here, its questions are not, so check on it"
+	default:
+		return "; its questions, rests and finishes are not relayed here, so check on it until its work is done"
+	}
+}
+
 // withSteering is instructions with the launch steering for style's CLI
 // appended, or instructions alone for a style that carries its own. Either
 // way the delegation paragraph goes when style's steering states the rule,
@@ -796,7 +816,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "create_session",
-		Description: "Start another agent CLI as your child session with a task; its questions, rests and finishes are relayed here. " +
+		Description: "Start another agent CLI as your child session with a task" + childRelayNote(configDir) + ". " +
 			"It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. " +
 			"In a shared repo, give it its own checkout. Leave nest alone for a fan-out and never create a group for one. " +
 			"Follow it with read_session or wait_for_session.",

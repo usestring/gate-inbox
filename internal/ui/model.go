@@ -899,6 +899,11 @@ type Model struct {
 	// the CLI in sess.Tool -- and is "" for every harness. See toolfilter.go.
 	toolFilter string
 	collapsed  map[string]bool
+	// quietOpened are the quiet groups opened by hand in the phone frame,
+	// and loud the groups that frame keeps open for this rebuild: see
+	// quietfold.go.
+	quietOpened map[string]bool
+	loud        map[string]bool
 	// groupNumbers maps a group to the outline number printed beside it and
 	// groupByNumber reads that back, both rebuilt with the rows so a typed
 	// number always names the group the rail is showing. jump is the number
@@ -4135,6 +4140,7 @@ func (m *Model) railSessionID() string {
 // identity, so list changes from the 2s poll never yank the selection.
 func (m *Model) buildTree() {
 	m.railCursorSess = m.railSessionID()
+	m.loud = nil
 	m.workMemo = map[string][]workRow{}
 	defer func() { m.workMemo = nil }()
 	// Held for the rows only: restoreCursor can leave a head pane, which is
@@ -4499,7 +4505,7 @@ func (m *Model) buildTree() {
 	var walk func(path string, depth int)
 	walk = func(path string, depth int) {
 		rows = append(rows, treeRow{isGroup: true, group: path, depth: depth})
-		if honorFolds && m.collapsed[path] {
+		if honorFolds && m.groupFolded(path) {
 			return
 		}
 		for _, sess := range sessionsByGroup[path] {

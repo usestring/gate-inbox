@@ -1100,7 +1100,7 @@ Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is 
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e. A word the session's pane folded at its edge reads whole on the card (`the PR`, not `th e PR`).
 
 - Tap a choice once to arm it; the row then reads `tap again`.
-- Tap it a second time within four seconds to answer.
+- Tap it a second time within four seconds to answer. A second tap within a quarter second of the first is taken as a double tap or a bounce and ignored, and the choice stays armed; the `reply` row works the same way.
 - `ctrl+z` followed by the letter answers it from the keyboard.
 
 A multi-select, or a dialog asking several questions, is filled in on the card and sent in one go. Nothing reaches the session until you submit:

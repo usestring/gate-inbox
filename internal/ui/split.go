@@ -453,7 +453,7 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 	if (m.mode == modeList || m.mode == modeFocus || m.mode == modeCleared) && !m.split.resizeMode &&
 		!m.sel.dragging && !m.pending.active && !m.forwardingMouse &&
 		(!m.reviewPageOpen() || m.reviewPage().compose == nil) {
-		rowY := click.Y - m.listChromeRows()
+		rowY := m.railHit.slackRow(click.X, click.Y-m.listChromeRows())
 		if id := m.railHit.copyIDs[rowY]; id != "" && m.railHit.contains(click.X, rowY) {
 			return copySessionIDCmd(id), true
 		}

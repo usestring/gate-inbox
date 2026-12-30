@@ -149,12 +149,24 @@ func (m *Model) tapReply(key string) tea.Cmd {
 	return cmd
 }
 
-// replyAt is the snippet key under column x of a bar row, or "".
+// replyAt is the snippet key a tap at column x of a bar row lands on: the
+// span under it, or else the nearest one. A thumb is wider than the gap
+// between two names, and a tap that landed in the gap used to do nothing and
+// say nothing. Snapping is safe because a tap only arms a reply; the second
+// tap on the armed name is what sends it.
 func replyAt(spans []replySpan, x int) string {
+	best, bestDist := "", -1
 	for _, span := range spans {
 		if x >= span.from && x < span.to {
 			return span.key
 		}
+		dist := span.from - x
+		if x >= span.to {
+			dist = x - span.to + 1
+		}
+		if bestDist < 0 || dist < bestDist {
+			best, bestDist = span.key, dist
+		}
 	}
-	return ""
+	return best
 }

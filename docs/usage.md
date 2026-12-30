@@ -1106,7 +1106,7 @@ Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is 
 
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e. A word the session's pane folded at its edge reads whole on the card (`the PR`, not `th e PR`).
 
-- Tap a choice once to arm it; the row then reads `tap again`.
+- Tap a choice once to arm it; the row then reads `tap again`. A tap one row off a choice, on a row with nothing else to hit, counts as a tap on the choice.
 - Tap it a second time within four seconds to answer. A second tap within a quarter second of the first is taken as a double tap or a bounce and ignored, and the choice stays armed; the `reply` row works the same way.
 - `ctrl+z` followed by the letter answers it from the keyboard.
 
@@ -1123,7 +1123,7 @@ A multi-select, or a dialog asking several questions, is filled in on the card a
 
 A few dialogs are still answered in the session's own pane: a question with more than five choices, one whose other questions cannot be read from the transcript, a typed answer, and the dialogs of Codex, OpenCode and pi.
 
-**Reply from the list.** When the session under the cursor is at rest (waiting on a sentence, finished or idle) and not on a dialog, a `reply` row under the sessions lists your snippets by name. Tap one to arm it, and tap it again within four seconds to send it. While the hotkey menu (`ctrl+z`) is open, the row puts each snippet's letter before its name (`y yes · t continue`), since a phone has no preview to draw the menu in, and the footer reads `letter send · ↑↓ target · esc close`.
+**Reply from the list.** When the session under the cursor is at rest (waiting on a sentence, finished or idle) and not on a dialog, a `reply` row under the sessions lists your snippets by name. Tap one to arm it, and tap it again within four seconds to send it. A tap between two names arms the nearer one, and a tap on the empty row just above or below the `reply` row counts as a tap on it. While the hotkey menu (`ctrl+z`) is open, the row puts each snippet's letter before its name (`y yes · t continue`), since a phone has no preview to draw the menu in, and the footer reads `letter send · ↑↓ target · esc close`.
 
 **Name the device.** The layout, theme and key overrides are kept per device. An SSH client is known by its address, and a phone's address changes from one network to the next. Attach with a name instead, and save the line as a snippet in your client:
 

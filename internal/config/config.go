@@ -2434,8 +2434,8 @@ limit_line = "(?m)You've hit your .+limit|^  ⎿  (?:You've reached your .+limit
 # reset. Only the menu itself matches: an option row followed, past other
 # option rows and blanks, by the menu's own "Enter to confirm ·" legend (in
 # either case: 2.1.358 lowercases it), which a reply listing the same options
-# does not draw. The wait line must be the
-# whole row, through its "esc to cancel" tail.
+# does not draw. The wait line must be the whole row, through its "esc to
+# cancel" tail.
 limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\\b[^\\n]*)[ \\t]*\\n(?:[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+[^W\\n][^\\n]*\\n|[ \\t]*\\n){0,6}[ \\t]*[Ee]nter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\\b[^\\n]*· esc to cancel[ \\t]*$"
 # A turn that ended on an error that is not a usage limit: errored, but no
 # account move. The login family ("Not logged in · Please run /login", "OAuth

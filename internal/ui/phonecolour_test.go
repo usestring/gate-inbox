@@ -2,13 +2,13 @@ package ui
 
 import (
 	"fmt"
-	"strings"
 	"image/color"
+	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // index256 is the palette entry Bubble Tea's writer sends for hex on a

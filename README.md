@@ -137,9 +137,9 @@ anywhere. `alt+\` puts the list away for full-width work, and `alt+,`
 hides the key hints. `triage order` in Settings chooses how to order work within a tier or
 limits handoffs to questions. [`docs/usage.md`](docs/usage.md#walking-the-queue) has the full ordering.
 
-**Set priority.** `ctrl+p` steps a session or group through high, medium, low and none, from the
+**Set priority.** `ctrl+p` steps a session or group through high, low and none, from the
 list or from inside the session. `priority tiers` in Settings picks up to three tiers above the
-default and up to three below; the default is two above and one below. `ctrl+m` mutes a session to keep it out of the queue.
+default and up to three below; the default is one above (high) and one below (low). `ctrl+m` mutes a session to keep it out of the queue.
 
 **Switch subscriptions or agents.** Select a session and press `alt+a` to switch its subscription,
 or `ctrl+t` to move its conversation to another CLI. When a session hits a usage limit and a
@@ -173,7 +173,7 @@ selected agent for builds and one-off commands.
 | `ctrl+w` | Show only what needs attention |
 | `ctrl+y` | Show only one CLI's sessions, cycling through the harnesses on the board |
 | `ctrl+f` | Fuzzy search; `tab` in the field toggles title-only, `esc` closes the field, deleting the text clears it |
-| `ctrl+p` | Priority tier for a session or group; each press steps high → medium → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier. On a review it sets that pull request's own tier |
+| `ctrl+p` | Priority tier for a session or group; each press steps high → low → none on the default scale (`priority tiers` in Settings allows up to +3 / -3). `ctrl+p` also works from a focused session, and the row flashes its new tier. On a review it sets that pull request's own tier |
 | `ctrl+m` | Mute / unmute: keep a session out of triage until unmuted; the row reads `muted` |
 | `ctrl+alt+z` | Snooze (experimental; turn on Timed snooze in Settings → Experimental features): mute for 1h, 4h, a day, then off; it comes back then, or sooner if it asks or errors |
 | `ctrl+t` / `alt+a` | Move the conversation to another CLI / switch its subscription |

@@ -828,7 +828,7 @@ type Model struct {
 	// nativeApprovals is each Codex session's verified live approval as of
 	// the last pass. Quick Actions lists one entry per session to open it.
 	nativeApprovals map[string]*relayask.NativeApproval
-	// priorityScale is the persisted tier scale, "+2/-1" by default. See
+	// priorityScale is the persisted tier scale, "+1/-1" by default. See
 	// tierscale.go.
 	priorityScale string
 	// listSort is the persisted order the board's sessions are shown in

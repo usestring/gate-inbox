@@ -58,7 +58,7 @@ func TestNextCyclesThroughUnset(t *testing.T) {
 		tier = DefaultScale.Next(tier)
 		seen = append(seen, tier)
 	}
-	want := []Tier{High, Medium, Low, Unset}
+	want := []Tier{High, Low, Unset}
 	for i := range want {
 		if seen[i] != want[i] {
 			t.Fatalf("cycle = %v, want %v", seen, want)
@@ -101,11 +101,12 @@ func TestScaleTiers(t *testing.T) {
 		scale Scale
 		want  []Tier
 	}{
-		{DefaultScale, []Tier{High, Medium, Low}},
+		{DefaultScale, []Tier{High, Low}},
+		{Scale{2, 1}, []Tier{High, Medium, Low}},
 		{Scale{3, 3}, []Tier{Urgent, High, Medium, Low, Lower, Lowest}},
-		{Scale{1, 0}, []Tier{Medium}},
+		{Scale{1, 0}, []Tier{High}},
 		{Scale{9, -4}, []Tier{Urgent, High, Medium}},
-		{Scale{0, 2}, []Tier{Medium, Low, Lower}},
+		{Scale{0, 2}, []Tier{High, Low, Lower}},
 	} {
 		got := tc.scale.Tiers()
 		if len(got) != len(tc.want) {
@@ -129,6 +130,10 @@ func TestScaleClamp(t *testing.T) {
 	}{
 		{DefaultScale, Urgent, High},
 		{DefaultScale, High, High},
+		{DefaultScale, Medium, High},
+		{Scale{2, 1}, Urgent, High},
+		{Scale{2, 1}, Medium, Medium},
+		{Scale{3, 1}, Urgent, Urgent},
 		{DefaultScale, Lowest, Low},
 		{DefaultScale, Unset, Unset},
 		{Scale{1, 0}, Low, Unset},
@@ -142,11 +147,45 @@ func TestScaleClamp(t *testing.T) {
 }
 
 func TestScaleNextFromOffScaleTier(t *testing.T) {
-	if got := DefaultScale.Next(Urgent); got != Medium {
+	for _, tier := range []Tier{Urgent, High, Medium} {
+		if got := DefaultScale.Next(tier); got != Low {
+			t.Fatalf("Next(%s) on +1/-1 = %q, want low (%s reads as high)", tier, got, tier)
+		}
+	}
+	if got := (Scale{2, 1}).Next(Urgent); got != Medium {
 		t.Fatalf("Next(urgent) on +2/-1 = %q, want medium (urgent reads as high)", got)
 	}
 	if got := (Scale{3, 3}).Next(Low); got != Lower {
 		t.Fatalf("Next(low) on +3/-3 = %q, want lower", got)
+	}
+}
+
+// Lower steps down the ladder of the scale's raised tiers, unset, then its
+// lowered tiers; at the bottom it leaves the stored tier alone.
+func TestScaleLower(t *testing.T) {
+	cases := []struct {
+		scale Scale
+		in    Tier
+		want  Tier
+	}{
+		{DefaultScale, High, Unset},
+		{DefaultScale, Medium, Unset},
+		{DefaultScale, Urgent, Unset},
+		{DefaultScale, Unset, Low},
+		{DefaultScale, Low, Low},
+		{DefaultScale, Lowest, Lowest},
+		{Scale{2, 1}, High, Medium},
+		{Scale{2, 1}, Urgent, Medium},
+		{Scale{2, 1}, Medium, Unset},
+		{Scale{3, 3}, Urgent, High},
+		{Scale{3, 3}, Low, Lower},
+		{Scale{1, 0}, High, Unset},
+		{Scale{1, 0}, Unset, Unset},
+	}
+	for _, tc := range cases {
+		if got := tc.scale.Lower(tc.in); got != tc.want {
+			t.Fatalf("%+v.Lower(%q) = %q, want %q", tc.scale, tc.in, got, tc.want)
+		}
 	}
 }
 

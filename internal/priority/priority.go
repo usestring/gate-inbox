@@ -14,6 +14,7 @@ package priority
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -52,15 +53,21 @@ func (t Tier) Deferred() bool { return t.Level() < 0 }
 const MaxSteps = 3
 
 // Scale is how many raised and lowered tiers the operator works with. Few
-// tiers are easier to keep straight than many, so the default is two above
+// tiers are easier to keep straight than many, so the default is one above
 // and one below; a scale never holds more than MaxSteps on a side.
 type Scale struct {
 	Raised  int
 	Lowered int
 }
 
-// DefaultScale is two raised tiers (high, medium) and one lowered (low).
-var DefaultScale = Scale{Raised: 2, Lowered: 1}
+// DefaultScale is one raised tier (high) and one lowered (low).
+var DefaultScale = Scale{Raised: 1, Lowered: 1}
+
+// raisedByWidth is the order raised tiers join the scale as it widens: a
+// single raised tier is high, so a one-step scale reads as high and low
+// rather than medium and low; the second adds medium below it and the third
+// urgent above.
+var raisedByWidth = []Tier{High, Medium, Urgent}
 
 // Normalize keeps each side within 1..MaxSteps raised and 0..MaxSteps
 // lowered. At least one raised tier stays, so the key always has something
@@ -69,29 +76,40 @@ func (s Scale) Normalize() Scale {
 	return Scale{Raised: min(max(s.Raised, 1), MaxSteps), Lowered: min(max(s.Lowered, 0), MaxSteps)}
 }
 
-// Tiers is the scale's cycle, highest first: the top Raised levels counted
-// up from the default, then the first Lowered levels below it.
+// raised reports whether t is one of the scale's raised tiers.
+func (s Scale) raised(t Tier) bool {
+	return slices.Contains(raisedByWidth[:s.Normalize().Raised], t)
+}
+
+// Tiers is the scale's cycle, highest first: the raised tiers in
+// raisedByWidth's first Raised entries, then the first Lowered levels below
+// the default.
 func (s Scale) Tiers() []Tier {
 	s = s.Normalize()
 	var tiers []Tier
 	for _, tier := range Order {
-		if level := tier.Level(); (level > 0 && level <= s.Raised) || (level < 0 && -level <= s.Lowered) {
+		if level := tier.Level(); s.raised(tier) || (level < 0 && -level <= s.Lowered) {
 			tiers = append(tiers, tier)
 		}
 	}
 	return tiers
 }
 
-// Clamp maps a stored tier onto the scale. A tier past the scale's edge
-// reads as the edge -- an urgent session under a two-tier scale is high --
-// and a lowered tier on a scale with none reads as unset. Stored values are
-// left alone, so widening the scale again restores them.
+// Clamp maps a stored tier onto the scale. A raised tier the scale lacks
+// reads as high, the one raised tier every scale has and the nearest to
+// whichever is missing -- an urgent session under a two-tier scale is high,
+// and urgent, high and medium are all high on a one-tier scale -- and a
+// lowered tier past the edge reads as the edge, or as unset on a scale with
+// none. Stored values are left alone, so widening the scale again restores
+// them.
 func (s Scale) Clamp(t Tier) Tier {
 	s = s.Normalize()
 	level := t.Level()
 	switch {
-	case level > s.Raised:
-		level = s.Raised
+	case level > 0 && s.raised(t):
+		return t
+	case level > 0:
+		return High
 	case level < -s.Lowered:
 		level = -s.Lowered
 	}
@@ -117,12 +135,19 @@ func (s Scale) Next(t Tier) Tier {
 	return tiers[0]
 }
 
+// Lower is one step down the scale's ladder -- its raised tiers, unset, then
+// its lowered tiers -- from where Clamp puts t. At the bottom it returns t
+// unchanged.
 func (s Scale) Lower(t Tier) Tier {
-	level := s.Clamp(t).Level()
-	if level <= -s.Normalize().Lowered {
-		return t
+	tiers, raised := s.Tiers(), s.Normalize().Raised
+	ladder := append(append(append([]Tier{}, tiers[:raised]...), Unset), tiers[raised:]...)
+	clamped := s.Clamp(t)
+	for i, tier := range ladder {
+		if tier == clamped && i+1 < len(ladder) {
+			return ladder[i+1]
+		}
 	}
-	return atLevel(level - 1)
+	return t
 }
 
 // Label is the scale as the settings row shows it, e.g. "+2 / -1".

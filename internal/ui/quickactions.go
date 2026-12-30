@@ -316,8 +316,8 @@ const quickActionsCardMaxWidth = 96
 
 func (m *Model) viewQuickActions() string {
 	width := quickActionsCardMaxWidth
-	if m.width >= 28 && width > m.width-4 {
-		width = m.width - 4
+	if m.width >= 28 && width > m.cardMaxWidth() {
+		width = m.cardMaxWidth()
 	}
 	inner := cardInnerWidth(width)
 	m.actions.input.SetWidth(max(4, inner-4))

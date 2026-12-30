@@ -137,8 +137,8 @@ func (m *Model) handlePanePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) viewPanePicker() string {
 	width := 88
-	if m.width >= 28 && width > m.width-4 {
-		width = m.width - 4
+	if m.width >= 28 && width > m.cardMaxWidth() {
+		width = m.cardMaxWidth()
 	}
 	inner := cardInnerWidth(width)
 	m.panePicker.input.SetWidth(max(4, inner-4))

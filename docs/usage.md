@@ -1070,14 +1070,19 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 
 **Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q / ctrl+\ back to manager` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
+**Swipe the list.** In the phone frame a one-finger drag, which the client sends as wheel notches, scrolls the list three entries a notch. The cursor stays where it was until the list would carry it off screen, and then rides along at the edge, so the session the next key acts on is always the one drawn boxed. A tap on `↑ 7 more` or `↓ 7 more` turns half a page. On the desk, a notch over the list beside a preview still does nothing, so it cannot move the cursor out from under the keys.
+
 **Tap the dialogs too.** Every dialog the board floats (Settings, the key map, quick actions, the new-session box, Move, the confirms and the welcome screen) takes taps the way the list does:
 
 - A tap on a hint in the dialog's foot presses its key. `y/↵` and `n/esc` press whichever key is under the tap, and `↑↓` presses the arrow under it.
 - In the phone frame each dialog has a `✕` in its top edge. A tap on it is `esc`, so every dialog has a way back without the extra-keys bar.
 - In a picker (quick actions, Settings, Move, the CLI names in the new-session box) a tap moves the cursor to the row, and a tap on the row already picked acts on it: it runs the action, starts the CLI or moves the session. In Settings, a second tap on a row steps its value forward, or back when the tap is on its `◂`; a row that opens a panel opens it.
+- In the new-session form a tap on a field focuses it, and a second tap on a field with a `◂ value ▸` steps the value, back on the `◂`. With the group field focused, a tap on a group in its list picks it. A text field is still filled from the keyboard.
 - A tap on `↑ more above…` or `↓ more below…` turns half a page.
 - A tap outside a dialog that only browses (the key map, Settings, quick actions, the pickers) closes it. Outside a form or a confirm it does nothing, so a stray tap does not throw away what you typed or decided. A confirm still never answers from a stray tap: only its own hints answer it.
 - A one-finger drag, which the client sends as wheel notches, steps a dialog the way `↑` and `↓` do.
+
+Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is the action's description, with its key after it in the short form (`^g`) only when it has one, so the actions with no key, which quick actions is the only way to reach, are no longer cut at twenty characters. Tap `… 67 more, type to narrow` to page down, or type to filter.
 
 **Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.
 

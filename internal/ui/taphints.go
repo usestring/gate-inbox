@@ -81,8 +81,11 @@ func (m *Model) hintRow(x, y int) bool {
 	if y >= m.height-m.footerRows() && y < m.height {
 		return true
 	}
+	// The rule is the frame's top row (topRule), not the row over the pane
+	// box: a banner such as the board-restart recovery notice sits between
+	// the two, and box.y-1 then lands on the banner.
 	box := m.pane.box
-	return m.mode == modeFocus && box.ok && y == box.y-1 && x >= box.x && x < box.x+box.width
+	return m.mode == modeFocus && box.ok && y == 0 && x >= box.x && x < box.x+box.width
 }
 
 // tapCaps maps each cap a hint on this screen can print to the key it names:

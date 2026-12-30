@@ -316,6 +316,9 @@ func (m *Model) headPaneLines(width, height int, gutter string) (lines []content
 // and the way out the focused session's footer names.
 func (m *Model) headPaneLegend() legendSection {
 	pairs := [][2]string{{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.LeaveHard), "back to manager"}}
+	if m.phoneKeys() {
+		pairs = [][2]string{{m.fullCap(keymap.ContextFocus, keymap.Leave), "back"}}
+	}
 	if m.extView.fields != nil {
 		pairs = append(pairs, m.fieldHint()...)
 	}

@@ -666,6 +666,19 @@ func (m *Model) viewFooter() string {
 				{"key", "send snippet"}, {closeCap, "close"},
 			}
 		}
+		if m.phoneKeys() && !m.quick.fromFocus {
+			// A phone's row holds about three hints, and the one that
+			// closes the menu was the one the cut took. The letters are
+			// on the reply row, or on the ask card when one is up, so the
+			// row only has to say a letter sends and esc closes.
+			send := "send"
+			if _, _, asking := m.askCardSession(); asking {
+				send = "answer"
+			}
+			return m.transientFooter(legendSection{title: "Hotkeys", pairs: [][2]string{
+				{"letter", send}, {"↑↓", "target"}, {closeCap, "close"},
+			}})
+		}
 		if launchCap != "" {
 			pairs = append(pairs, [2]string{launchCap, "launch snippets"})
 		}
@@ -706,6 +719,16 @@ func (m *Model) viewFooter() string {
 		// matter -- naming a third key here wraps it -- and § is the one exit
 		// a user does not have to be told about. Help names it.
 		exits := [][2]string{{m.capJoinFull(keymap.ContextFocus, " / ", keymap.Leave, keymap.LeaveHard), "back to manager"}}
+		// A phone's row is about 48 columns: ctrl+\ is a desk's second
+		// exit and "back to manager" says in fifteen columns what "back"
+		// says in four, and together they pushed the walk off the row the
+		// docs say it leads. The rule over the pane names the scroll.
+		if m.phoneKeys() {
+			exits = [][2]string{{m.fullCap(keymap.ContextFocus, keymap.Leave), "back"}}
+			if key := m.fullCap(keymap.ContextFocus, keymap.HandOver); key != "" {
+				exits = append(exits, [2]string{key, "next"})
+			}
+		}
 		if m.advancesOnLeave() {
 			// It is also the only place the walk is named at all for
 			// somebody driving it from the setting rather than from a
@@ -1032,7 +1055,43 @@ func (m *Model) defaultRowLegend() legendSection {
 			pairs = append(pairs, [2]string{key, extra.text})
 		}
 	}
+	if m.phoneKeys() {
+		pairs = phoneRowPairs(pairs, enterHint)
+	}
 	return legendSection{title: title, pairs: pairs}
+}
+
+// phoneRowPairs reorders a session row's footer for a phone. Its one row holds
+// about three hints before the cut, and a tap on a hint presses its key, so
+// the row leads with what a phone does most -- open the session, start one,
+// find one -- and the rest follow in their desk order for the width to cut.
+// Priority is left out: it is the one hint that changes something on a single
+// tap with nothing to undo it, so it stays on its key, in the key map and in
+// quick actions. "search" is spelled "find" for the columns.
+func phoneRowPairs(pairs [][2]string, enterHint string) [][2]string {
+	lead := map[string]int{enterHint: 0, "new": 1, "search": 2}
+	front := make([][2]string, 3)
+	var rest [][2]string
+	for _, pair := range pairs {
+		if at, ok := lead[pair[1]]; ok && front[at][0] == "" {
+			if pair[1] == "search" {
+				pair[1] = "find"
+			}
+			front[at] = pair
+			continue
+		}
+		if strings.HasPrefix(pair[1], "priority") {
+			continue
+		}
+		rest = append(rest, pair)
+	}
+	out := make([][2]string, 0, len(pairs))
+	for _, pair := range front {
+		if pair[0] != "" {
+			out = append(out, pair)
+		}
+	}
+	return append(out, rest...)
 }
 
 func (m *Model) peekLegendSections() []legendSection {

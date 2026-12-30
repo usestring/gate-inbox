@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.12.0](https://github.com/usestring/gate-inbox/compare/v1.11.0...v1.12.0) (2026-12-30)
+
+
+### Features
+
+* **mute:** let a session snooze itself for a while ([#1314](https://github.com/usestring/gate-inbox/issues/1314)) ([ea68ff5](https://github.com/usestring/gate-inbox/commit/ea68ff53b3335ed372ce8b1f0261887badd1a126))
+
+
+### Bug Fixes
+
+* **effort:** keep a level changed inside a session across relaunches ([#1303](https://github.com/usestring/gate-inbox/issues/1303)) ([1de83ae](https://github.com/usestring/gate-inbox/commit/1de83ae9795435de5e78682350b2532cbdc08446))
+* **model:** keep a model switched to inside a session across relaunches ([#1305](https://github.com/usestring/gate-inbox/issues/1305)) ([7e0c48e](https://github.com/usestring/gate-inbox/commit/7e0c48e5c5bfac6e28e327e9ce0baf176a2c5e26))
+
 ## [1.11.0](https://github.com/usestring/gate-inbox/compare/v1.10.0...v1.11.0) (2026-12-28)
 
 

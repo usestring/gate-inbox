@@ -34,5 +34,5 @@ func (h railHitMap) tapRow(y int) bool {
 // targets reports whether row y answers a tap of its own.
 func (h railHitMap) targets(y int) bool {
 	return h.tapRow(y) || h.sessions[y] != "" || h.links[y] != "" || h.copyIDs[y] != "" ||
-		h.folds[y] != "" || h.costs[y] || h.reviews[y] != "" || h.quotas[y] != ""
+		h.folds[y] != "" || h.costs[y] || h.reviews[y] != "" || h.quotas[y] != "" || h.needsYou[y]
 }

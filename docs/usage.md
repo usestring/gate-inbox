@@ -1065,10 +1065,11 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - The machine panel shrinks to one line.
 - The key hints shrink to a row or two.
 - Hints name only keys a phone can send. A phone's client speaks the legacy key encoding from an ASCII keyboard, which has no byte for `ctrl+.` or `ctrl+/` and no key for `§`, so an action bound only to keys like those drops out of the hints. The key map shows it as unbound, ready to bind for the phone alone.
-- The hand-over to the next session that needs you is also on `alt+>`, and triage on `alt+=`, so both have a key a phone sends. Inside a session the footer leads with `ctrl+q` and names the walk as `alt+> next`.
+- The hand-over to the next session that needs you is also on `alt+>`, and triage on `alt+=`, so both have a key a phone sends. Inside a session the footer reads `ctrl+q back · alt+> next`; the rule over the pane names the scroll.
+- On the list, a session's footer leads with `↵ focus · ^n new · ^f find`, the three things a phone does most, and keeps `^h more` at the end. Priority is not on the phone's footer, because a tap on it would change the session with nothing to undo; it stays on `ctrl+p` and in quick actions.
 - When a resize moves an unnamed device's board to another frame (turning the phone, zooming), the status bar names the frame it landed on and the size that decided it, as in `phone frame 48×25 · ^s layout`. In one panel the notice sits in the rule over the footer, so it covers no session. A device named as a phone keeps its frame at every size, so the keyboard going up and down announces nothing.
 
-**Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q / ctrl+\ back to manager` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
+**Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q back` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
 **Swipe the list.** In the phone frame a one-finger drag, which the client sends as wheel notches, scrolls the list three entries a notch. The cursor stays where it was until the list would carry it off screen, and then rides along at the edge, so the session the next key acts on is always the one drawn boxed. A tap on `↑ 7 more` or `↓ 7 more` turns half a page. On the desk, a notch over the list beside a preview still does nothing, so it cannot move the cursor out from under the keys.
 
@@ -1105,7 +1106,7 @@ A multi-select, or a dialog asking several questions, is filled in on the card a
 
 A few dialogs are still answered in the session's own pane: a question with more than five choices, one whose other questions cannot be read from the transcript, a typed answer, and the dialogs of Codex, OpenCode and pi.
 
-**Reply from the list.** When the session under the cursor is at rest (waiting on a sentence, finished or idle) and not on a dialog, a `reply` row under the sessions lists your snippets by name. Tap one to arm it, and tap it again within four seconds to send it.
+**Reply from the list.** When the session under the cursor is at rest (waiting on a sentence, finished or idle) and not on a dialog, a `reply` row under the sessions lists your snippets by name. Tap one to arm it, and tap it again within four seconds to send it. While the hotkey menu (`ctrl+z`) is open, the row puts each snippet's letter before its name (`y yes · t continue`), since a phone has no preview to draw the menu in, and the footer reads `letter send · ↑↓ target · esc close`.
 
 **Name the device.** The layout, theme and key overrides are kept per device. An SSH client is known by its address, and a phone's address changes from one network to the next. Attach with a name instead, and save the line as a snippet in your client:
 

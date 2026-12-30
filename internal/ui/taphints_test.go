@@ -93,7 +93,7 @@ func tapOn(t *testing.T, m *Model, text string) bool {
 // On a phone the way back from a focused session is a tap on its hint.
 func TestTappingTheExitHintLeavesTheSession(t *testing.T) {
 	m := focusedPhone(t)
-	if !tapOn(t, m, "back to manager") {
+	if !tapOn(t, m, "ctrl+q back") {
 		t.Fatalf("no exit hint on the phone footer:\n%s", ansi.Strip(m.lastFrame))
 	}
 	if m.mode == modeFocus {

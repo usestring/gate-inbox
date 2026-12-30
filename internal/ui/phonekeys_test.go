@@ -12,7 +12,8 @@ import (
 // A phone's SSH client has no byte for ctrl+. and no key for §, so a focused
 // footer that leads with the hand-over names a key that does nothing there,
 // and at 48 columns it pushes the way back to the manager off the row. On a
-// phone the footer leads with the exit instead, and names the walk on alt+>.
+// phone the footer leads with the exit instead, and names the walk on alt+>
+// whether or not a triage is running.
 func TestAPhoneFocusedFooterLeadsWithTheWayBack(t *testing.T) {
 	for _, triage := range []bool{false, true} {
 		m := shotModel()
@@ -29,8 +30,8 @@ func TestAPhoneFocusedFooterLeadsWithTheWayBack(t *testing.T) {
 		if !strings.Contains(first, "ctrl+q") {
 			t.Errorf("triage=%v: the footer's first row does not name ctrl+q:\n%s", triage, footer)
 		}
-		if walk := strings.Contains(footer, "alt+> next"); walk != triage {
-			t.Errorf("triage=%v: the footer names the walk on alt+> = %v:\n%s", triage, walk, footer)
+		if !strings.Contains(footer, "alt+> next") {
+			t.Errorf("triage=%v: the footer does not name the walk on alt+>:\n%s", triage, footer)
 		}
 	}
 }

@@ -298,7 +298,7 @@ var Catalog = []Binding{
 	{ContextList, UndoArchive, []string{"alt+x"}, "bring back what the last kill filed away", false},
 	{ContextList, Dismiss, []string{"alt+."}, "skip", false},
 	{ContextList, HandOver, []string{"ctrl+.", "§", "alt+>"}, "hand over to the next session or pull request that needs you", false},
-	{ContextList, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
+	{ContextList, Priority, []string{"ctrl+p"}, "cycle priority: high → low → none (tiers set in Settings)", false},
 	{ContextList, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},
 	{ContextList, Snooze, []string{"ctrl+alt+z"}, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors", false},
 	{ContextList, UnmuteAll, []string{"alt+m"}, "unmute every muted session listed", false},
@@ -397,7 +397,7 @@ var Catalog = []Binding{
 	// The list's ctrl+p, so the tier moves from wherever the operator is. It
 	// takes the agent's ctrl+p, which every agent CLI also answers on the up
 	// arrow.
-	{ContextFocus, Priority, []string{"ctrl+p"}, "cycle priority: high → medium → low → none (tiers set in Settings)", false},
+	{ContextFocus, Priority, []string{"ctrl+p"}, "cycle priority: high → low → none (tiers set in Settings)", false},
 	{ContextFocus, LowerPriority, []string{"ctrl+o"}, "lower session priority in triage", false},
 	// The list's mute on the same chord. A terminal without an enhanced
 	// keyboard protocol sends ctrl+m as enter, so there it stays a submit.

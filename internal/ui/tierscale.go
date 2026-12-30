@@ -9,8 +9,8 @@ import (
 
 // The priority key cycles a scale the operator chooses: up to three tiers
 // above the default and up to three below. Fewer tiers are quicker to
-// cycle and easier to keep apart, so the default is two above and one
-// below. A stored tier past the chosen scale reads as its edge (see
+// cycle and easier to keep apart, so the default is one above (high) and
+// one below (low). A stored tier past the chosen scale reads as its edge (see
 // priority.Scale.Clamp) and keeps its stored value, so narrowing the scale
 // and widening it again loses nothing.
 

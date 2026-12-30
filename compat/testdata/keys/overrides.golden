@@ -8,7 +8,7 @@ resolved, where it differs from the defaults:
 [list]
 attach = []  # attach: the pane takes the terminal
 archive = ["X"]  # kill it and file the row
-priority = []  # cycle priority: high → medium → low → none (tiers set in Settings)
+priority = []  # cycle priority: high → low → none (tiers set in Settings)
 
 [reviews]
 review_start = []  # open the review chat

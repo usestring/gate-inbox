@@ -68,7 +68,7 @@
 # undo_archive        = ["alt+x"]  # bring back what the last kill filed away
 # dismiss             = ["alt+."]  # skip
 # hand_over           = ["ctrl+.", "§", "alt+>"]  # hand over to the next session or pull request that needs you
-# priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
+# priority            = ["ctrl+p"]  # cycle priority: high → low → none (tiers set in Settings)
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
 # snooze              = ["ctrl+alt+z"]  # snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors
 # unmute_all          = ["alt+m"]  # unmute every muted session listed
@@ -129,7 +129,7 @@
 # expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
 # quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # archive             = ["ctrl+x"]  # kill it and file the row
-# priority            = ["ctrl+p"]  # cycle priority: high → medium → low → none (tiers set in Settings)
+# priority            = ["ctrl+p"]  # cycle priority: high → low → none (tiers set in Settings)
 # lower_priority      = ["ctrl+o"]  # lower session priority in triage
 # mute                = ["ctrl+m"]  # mute / unmute: keep it out of triage until unmuted
 # snooze              = ["ctrl+alt+z"]  # snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors

@@ -115,7 +115,7 @@ func TestPriorityKeyCyclesTheSession(t *testing.T) {
 	seedTriageFleet(t, m)
 	id := sessionID(t, m, "napping")
 
-	for _, want := range []priority.Tier{priority.High, priority.Medium, priority.Low, priority.Unset} {
+	for _, want := range []priority.Tier{priority.High, priority.Low, priority.Unset} {
 		m.selectSessionRow(t, "napping")
 		pressKey(t, m, key("ctrl+p"))
 		got, err := m.store.Get(id)

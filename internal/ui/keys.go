@@ -215,6 +215,9 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.escBulk()
 		return m, nil
 	}
+	if cmd, cleared := m.escKeptFilter(msg); cleared {
+		return m, cmd
+	}
 
 	// A status jump is read ahead of the artifact row's refusals for the
 	// same reason a group number is: it acts on the list rather than on the
@@ -1049,6 +1052,7 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// query, so a key meant to back out read as sessions gone
 		// missing. Deleting the text clears it (ctrl+u wipes the field).
 		m.searching = false
+		m.noteKeptFilter()
 	case "backspace":
 		if runes := []rune(m.search); len(runes) > 0 {
 			m.search = string(runes[:len(runes)-1])

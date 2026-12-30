@@ -1,0 +1,23 @@
+❯ Make a worktree for the fix and start on it there.
+
+● I'll create a worktree for this change.
+
+● Bash(git worktree add ../repo-fix -b fix origin/main)
+  ⎿  Preparing worktree (new branch 'fix')
+     HEAD is now at 1a2b3c4 Tidy the release notes
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Adding a new directory:
+
+ /home/user/repo
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code will be able to read, edit and run files here. Only add directories whose contents
+ you trust, since files there can carry instructions Claude may follow.
+
+ Learn more
+
+ ❯ No, exit
+   Yes, add it
+
+ enter to confirm · esc to exit

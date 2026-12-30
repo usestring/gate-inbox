@@ -394,6 +394,7 @@
 ../status/testdata/claude-2.1.335-transient-mid-response.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-2.1.335-transient-server-error.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-2.1.335-transient-timed-out.txt	claude	rule=- questions=false screen=false standing=false held=false
+../status/testdata/claude-2.1.358-add-directory.txt	claude	rule=waiting questions=false screen=true standing=true held=true
 ../status/testdata/claude-2.1.358-idle-compaction-shell.txt	claude	rule=- questions=false screen=false standing=false held=false
 ../status/testdata/claude-askuserquestion-multi.txt	claude	rule=waiting questions=true screen=true standing=true held=true
 ../status/testdata/claude-askuserquestion-multiselect.txt	claude	rule=waiting questions=true screen=true standing=true held=true

@@ -1553,6 +1553,20 @@ var claudeClearCtrlL = []string{"C-l"}
 // current pattern; one edited by hand keeps what its author wrote.
 const waitingEnterToConfirmBare = `Enter to confirm`
 
+// waitingEnterToConfirmCapital and limitMenuCapitalConfirm are the anchored
+// legend rule and limit menu claude shipped with before Claude Code 2.1.358
+// lowercased the legend to "enter to confirm · esc to exit". A config
+// carrying either verbatim takes the current one; one edited by hand keeps
+// what its author wrote.
+const (
+	waitingEnterToConfirmCapital = `(?m)^[ \x{A0}\x{2502}|]*(?:[^\n]*[,\x{B7}][ \x{A0}]*)?Enter to confirm(?:[ \x{A0}]*[,\x{B7}][^\n]*)?[ \x{A0}\x{2502}|]*$`
+	limitMenuCapitalConfirm      = `(?m)^[ \t]{0,6}(?:❯[ \t]+)?\d+\.[ \t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\b[^\n]*)[ \t]*\n(?:[ \t]{0,6}(?:❯[ \t]+)?\d+\.[ \t]+[^W\n][^\n]*\n|[ \t]*\n){0,6}[ \t]*Enter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\b[^\n]*· esc to cancel[ \t]*$`
+)
+
+// enterToConfirmLowercase is the legend a current default rule reads and
+// both superseded ones above miss, which is how the upgrade finds it.
+const enterToConfirmLowercase = " enter to confirm \u00b7 esc to exit"
+
 // waitingAskLegendOneLine and waitingAskReviewOneLine are the AskUserQuestion
 // patterns claude shipped with before they read a line the pane wraps. A
 // config carrying either verbatim takes the current pattern, the way one
@@ -1736,6 +1750,9 @@ func mergeTool(name string, user, def Tool) Tool {
 	if name == "claude" && (user.ArrowDialogLine == arrowDialogNavigateOnly || user.ArrowDialogLine == arrowDialogAdjust) {
 		user.ArrowDialogLine = def.ArrowDialogLine
 	}
+	if name == "claude" && user.LimitMenu == limitMenuCapitalConfirm {
+		user.LimitMenu = def.LimitMenu
+	}
 	if name == "claude" && slices.Equal(user.ClearInputKeys, claudeClearCtrlL) {
 		user.ClearInputKeys = def.ClearInputKeys
 	}
@@ -1815,22 +1832,35 @@ const (
 	askUserQuestionFreeText339 = "Enter to submit \u00b7 ctrl+g to edit in \nnano \u00b7 Esc to cancel"
 )
 
-var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview, askUserQuestionLegend339, askUserQuestionFreeText339}
+// The same legends as Claude Code 2.1.341 and later draw them, lowercased, at
+// full width and at a width that drops the navigation segments. A config whose
+// question rules read only the capitalised legend takes the current rule.
+const (
+	askUserQuestionLegendLower   = "\u2191/\u2193 to navigate \u00b7 \u2190/\u2192 to switch \u00b7 enter to select \u00b7 esc to cancel"
+	askUserQuestionNarrowLower   = "enter to select \u00b7 esc to cancel"
+	askUserQuestionFreeTextLower = "enter to submit \u00b7 ctrl+g to edit in \nnano \u00b7 esc to cancel"
+)
 
-// upgradeBareEnterToConfirm swaps the superseded bare phrase for whichever
-// default rule reads a real legend, in place, so the rule keeps the position
+var askUserQuestionSamples = []string{askUserQuestionLegend, askUserQuestionReview, askUserQuestionLegend339, askUserQuestionFreeText339,
+	askUserQuestionLegendLower, askUserQuestionNarrowLower, askUserQuestionFreeTextLower}
+
+// upgradeBareEnterToConfirm swaps the superseded bare phrase, and the
+// anchored rule that read only "Enter to confirm", for whichever default rule
+// reads the legend in either case, in place, so the rule keeps the position
 // its author gave it and the rest of the block is left as written.
 func upgradeBareEnterToConfirm(user, def []Rule) {
 	for i, r := range user {
-		if r.State != "waiting" || r.Pattern != waitingEnterToConfirmBare {
+		if r.State != "waiting" || r.Pattern != waitingEnterToConfirmBare && r.Pattern != waitingEnterToConfirmCapital {
 			continue
 		}
 		for _, d := range def {
-			if d.State != "waiting" || !strings.Contains(d.Pattern, waitingEnterToConfirmBare) {
+			if d.State != "waiting" {
 				continue
 			}
-			user[i] = d
-			break
+			if re, err := regexp.Compile(d.Pattern); err == nil && re.MatchString(enterToConfirmLowercase) {
+				user[i] = d
+				break
+			}
 		}
 	}
 }
@@ -2402,10 +2432,11 @@ limit_line = "(?m)You've hit your .+limit|^  ⎿  (?:You've reached your .+limit
 # automatically at ... · esc to cancel" in its place ("Usage limit reached
 # again · ..." once the wait is re-armed), which parks the session until the
 # reset. Only the menu itself matches: an option row followed, past other
-# option rows and blanks, by the menu's own "Enter to confirm ·" legend, which
-# a reply listing the same options does not draw. The wait line must be the
+# option rows and blanks, by the menu's own "Enter to confirm ·" legend (in
+# either case: 2.1.358 lowercases it), which a reply listing the same options
+# does not draw. The wait line must be the
 # whole row, through its "esc to cancel" tail.
-limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\\b[^\\n]*)[ \\t]*\\n(?:[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+[^W\\n][^\\n]*\\n|[ \\t]*\\n){0,6}[ \\t]*Enter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\\b[^\\n]*· esc to cancel[ \\t]*$"
+limit_menu = "(?m)^[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+(?:Stop and wait for limit to reset|Wait here, then continue automatically\\b[^\\n]*)[ \\t]*\\n(?:[ \\t]{0,6}(?:❯[ \\t]+)?\\d+\\.[ \\t]+[^W\\n][^\\n]*\\n|[ \\t]*\\n){0,6}[ \\t]*[Ee]nter to confirm ·|^[●⏺] Usage limit reached(?: again)? · continuing automatically\\b[^\\n]*· esc to cancel[ \\t]*$"
 # A turn that ended on an error that is not a usage limit: errored, but no
 # account move. The login family ("Not logged in · Please run /login", "OAuth
 # token revoked · Please run /login", "Please run /login · API Error: 401
@@ -2467,8 +2498,10 @@ rules = [
   # then ending the line or running into the next segment. That reads
   # "Enter to confirm \x{B7} Esc to cancel" and "\x{2191}/\x{2193} to select,
   # Enter to confirm", while quoted source and prose keep their own brackets,
-  # quotes and words around it.
-  { state = "waiting", pattern = "(?m)^[ \\x{A0}\\x{2502}|]*(?:[^\\n]*[,\\x{B7}][ \\x{A0}]*)?Enter to confirm(?:[ \\x{A0}]*[,\\x{B7}][^\\n]*)?[ \\x{A0}\\x{2502}|]*$" },
+  # quotes and words around it. Claude Code 2.1.358 lowercases the key names
+  # ("enter to confirm · esc to exit" under the add-directory prompt, whose
+  # unnumbered choices the rule below misses), so either case reads.
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}\\x{2502}|]*(?:[^\\n]*[,\\x{B7}][ \\x{A0}]*)?[Ee]nter to confirm(?:[ \\x{A0}]*[,\\x{B7}][^\\n]*)?[ \\x{A0}\\x{2502}|]*$" },
   { state = "waiting", pattern = "(?m)^[ \\x{A0}]*❯[ \\x{A0}]+\\d+\\." },
   # AskUserQuestion marks only the selected option with ❯, and that marker is
   # itself an activity_cutoff match, so the two rules above sit above the cutoff
@@ -2482,7 +2515,7 @@ rules = [
   # free-text row adds wraps it below 76), so a line break stands in for any
   # space and each segment may wrap once. Missing the wrapped legend reads
   # the dialog as idle, and the next queued message's Enter ticks a box.
-  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)select(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)cancel[ \\x{A0}]*$" },
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*[Ee]nter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)select(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n))*[Ee]sc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n)cancel[ \\x{A0}]*$" },
   # Claude Code 2.1.339 redrew AskUserQuestion with the navigation first:
   # "↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel", and
   # "↑/↓ to navigate · Enter to submit · ctrl+g to edit in nano · Esc to
@@ -2495,7 +2528,9 @@ rules = [
   # (host-gated, not seen live) are read off the same ending. The selection
   # marker is indented under 2.1.339, so the numbered rule usually catches the
   # dialog first; this one holds where no numbered row carries the marker.
-  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*(?:\\x{2191}/\\x{2193}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)navigate|\\x{2190}/\\x{2192}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:switch|adjust)|Enter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)submit|Space(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)toggle)(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*))*Esc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)cancel[ \\x{A0}]*$" },
+  # Claude Code 2.1.341 lowercases the key names ("enter to select · esc to
+  # cancel"), so both question rules read either case.
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*(?:\\x{2191}/\\x{2193}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)navigate|\\x{2190}/\\x{2192}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:switch|adjust)|[Ee]nter(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)submit|[Ss]pace(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)toggle)(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)(?:[^\\x{B7}\\n]+(?:\\n[^\\x{B7}\\n]*)?\\x{B7}(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*))*[Ee]sc(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)to(?:[ \\x{A0}]+|[ \\x{A0}]*\\n[ \\x{A0}]*)cancel[ \\x{A0}]*$" },
   # The review page a stepper dialog ends on: the answers listed, "Ready to
   # submit your answers?", then "❯ 1. Submit answers / 2. Cancel" -- and no
   # legend at all, so the rule above cannot see it, and the marker row is the

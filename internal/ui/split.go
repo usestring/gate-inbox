@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/usestring/gate-inbox/internal/keymap"
 )
 
 const (
@@ -201,6 +203,7 @@ type railHitMap struct {
 	quotas   map[int]string
 	choices  map[int]int
 	replies  map[int][]replySpan
+	presses  map[int]keymap.Action
 	covered  []railHitCover
 }
 
@@ -224,7 +227,14 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 	var reviews, quotas map[int]string
 	var choices map[int]int
 	var replies map[int][]replySpan
+	var presses map[int]keymap.Action
 	for i, row := range rows {
+		if row.press != "" {
+			if presses == nil {
+				presses = make(map[int]keymap.Action)
+			}
+			presses[i] = row.press
+		}
 		if row.replies != nil {
 			if replies == nil {
 				replies = make(map[int][]replySpan)
@@ -261,7 +271,7 @@ func newRailHitMap(rows []contentLine, x, width int) railHitMap {
 		}
 		sessions[i] = row.sessionID
 	}
-	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas, choices: choices, replies: replies}
+	return railHitMap{x: x, width: width, links: links, copyIDs: copyIDs, folds: folds, costs: costs, sessions: sessions, reviews: reviews, quotas: quotas, choices: choices, replies: replies, presses: presses}
 }
 
 func (h railHitMap) contains(x, y int) bool {
@@ -445,6 +455,10 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 		}
 		if key := m.railHit.quotaAt(click.X, rowY); key != "" {
 			return m.touchQuotaGraph(key), true
+		}
+		if action := m.railHit.presses[rowY]; action != "" && m.mode == modeList && m.railHit.contains(click.X, rowY) {
+			_, cmd := m.runListAction(action, tea.KeyPressMsg{})
+			return cmd, true
 		}
 		if n := m.railHit.choices[rowY]; n > 0 && m.mode == modeList && m.railHit.contains(click.X, rowY) {
 			return m.tapAskChoice(n), true

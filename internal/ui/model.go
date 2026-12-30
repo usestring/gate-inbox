@@ -4088,6 +4088,7 @@ func rowKey(entry treeRow) string {
 // left the cursor on, and a tree built for the session already under the
 // cursor cannot move it again.
 func (m *Model) rebuildRows() {
+	m.syncPhoneContrast()
 	m.reconcileCleared()
 	m.pruneMutes(m.sessions)
 	m.buildTree()

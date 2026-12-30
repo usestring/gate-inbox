@@ -155,6 +155,10 @@ func setPhoneContrast(on bool) bool {
 
 // syncPhoneContrast follows the frame: the phone inks while the board draws
 // the phone's keys.
+//
+// The tree rows carry colours picked when they were built (a "… N more" row
+// keeps the idle ink), so rebuildRows syncs too, before it builds them: rows
+// are always built under the inks of the frame they are built for.
 func (m *Model) syncPhoneContrast() {
 	if setPhoneContrast(m.width > 0 && m.phoneKeys()) {
 		m.lastFrame = ""

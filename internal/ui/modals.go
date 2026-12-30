@@ -91,8 +91,14 @@ func (m *Model) cardSized(width int, title, body string, hint [][2]string) strin
 		return paint(border.Render(left+strings.Repeat("─", width-2)+right), width, blockHex())
 	}
 
-	lines := []string{cardTitleRow(width, title, border), row("")}
-	for _, line := range strings.Split(body, "\n") {
+	closeX := -1
+	head := cardTitleRow(width, title, border)
+	if m.cardCloses() {
+		head, closeX = cardTitleRowClose(width, title, border)
+	}
+	bodyLines := strings.Split(body, "\n")
+	lines := []string{head, row("")}
+	for _, line := range bodyLines {
 		lines = append(lines, row(line))
 	}
 	if m.errBar.text != "" {
@@ -105,13 +111,18 @@ func (m *Model) cardSized(width int, title, body string, hint [][2]string) strin
 		}
 	}
 	lines = append(lines, row(""))
+	hintN := 0
 	if len(hint) > 0 {
 		lines = append(lines, rule("├", "┤"))
 		for _, line := range strings.Split(legendInline(hint, inner), "\n") {
 			lines = append(lines, row(line))
+			hintN++
 		}
 	}
 	lines = append(lines, rule("╰", "╯"))
+	if m.painting {
+		m.recordModal(lines, len(bodyLines), hintN, hint, closeX)
+	}
 	return m.centerOnBackdrop(lines)
 }
 
@@ -125,6 +136,23 @@ func cardTitleRow(width int, title string, border lipgloss.Style) string {
 	}
 	head := border.Render("╭──") + label + border.Render(strings.Repeat("─", dashes)+"╮")
 	return paint(head, width, blockHex())
+}
+
+// cardTitleRowClose is cardTitleRow with the ✕ a tap closes the card by set
+// into the right of the edge, and the column the ✕ target starts at.
+func cardTitleRowClose(width int, title string, border lipgloss.Style) (string, int) {
+	label := " " + cardTitle(title) + " "
+	closeW := textfmt.Width(modalCloseCap)
+	// The title gives way to the ✕: a card with no way back is the bug.
+	room := width - 4 - closeW - 1
+	if lipgloss.Width(label) > room {
+		label = " " + cardTitle(textfmt.TruncateWidth(title, max(1, room-2), "…")) + " "
+	}
+	dashes := max(0, width-4-closeW-1-lipgloss.Width(label))
+	closeX := 3 + lipgloss.Width(label) + dashes
+	head := border.Render("╭──") + label + border.Render(strings.Repeat("─", dashes)) +
+		keyStyle.Render(modalCloseCap) + border.Render("─╮")
+	return paint(head, width, blockHex()), closeX
 }
 
 // centerOnBackdrop floats a block of pre-painted lines in the middle of
@@ -158,6 +186,16 @@ func maxLineWidth(lines []string) int {
 
 // fitBody returns a scrollable window without letting a short terminal eat
 // the modal border or hints. Continuation rows make hidden content explicit.
+// fitBodyStart is the first body line fitBody's window shows, so a tap on
+// the window can be read back to the line it landed on.
+func fitBodyStart(n, room, offset int) int {
+	room = max(room, 1)
+	if room >= n {
+		return 0
+	}
+	return min(max(offset, 0), max(0, n-room))
+}
+
 func fitBody(body []string, room, offset int) []string {
 	if room < 1 {
 		room = 1
@@ -165,8 +203,7 @@ func fitBody(body []string, room, offset int) []string {
 	if room >= len(body) {
 		return body
 	}
-	maxOffset := max(0, len(body)-room)
-	offset = min(max(offset, 0), maxOffset)
+	offset = fitBodyStart(len(body), room, offset)
 	window := append([]string(nil), body[offset:min(offset+room, len(body))]...)
 	above := offset > 0
 	below := offset+room < len(body)
@@ -491,6 +528,7 @@ func (m *Model) viewSettings() string {
 	var visible []string
 	var section string
 	selectedLine := 0
+	lineField := map[int]int{}
 	for _, field := range m.matchingSettings() {
 		if name := settingsSection(field); name != section {
 			section = name
@@ -499,15 +537,26 @@ func (m *Model) viewSettings() string {
 		if field == m.settings.field {
 			selectedLine = len(visible)
 		}
+		lineField[len(visible)] = field
 		visible = append(visible, rows[field])
 	}
 	if len(visible) == 0 {
 		visible = append(visible, mutedStyle.Render("No settings match"))
 	}
+	first := 0
 	if m.height > 0 {
 		room := max(3, m.height-10)
+		first = fitBodyStart(len(visible), room, selectedLine-room/2)
 		visible = fitBody(visible, room, selectedLine-room/2)
 	}
+	// The search line is body line 0; the window's lines follow it.
+	items := map[int]int{}
+	for line := range visible {
+		if field, ok := lineField[first+line]; ok {
+			items[1+line] = field
+		}
+	}
+	m.tapModalRows(modalRows{items: items, selected: m.settings.field, pick: m.tapSetting, again: settingsTapAgain(m.settings.field)})
 	m.settings.search.SetWidth(cardInnerWidth(m.cardWidth()) - len("Search  "))
 	search := valueStyle.Render("Search") + "  " + m.settings.search.View()
 	body := search + "\n" + strings.Join(visible, "\n")
@@ -713,6 +762,12 @@ func themeSwatch(t Theme) string {
 }
 
 func (m *Model) viewMove() string {
+	items := map[int]int{}
+	for i := range m.form.groups {
+		items[i] = i
+	}
+	m.tapModalRows(modalRows{items: items, selected: m.form.groupIndex,
+		pick: func(i int) { m.moveGroupCursor(i - m.form.groupIndex) }})
 	return m.card("⇄ Move", m.viewGroupPicker(),
 		[][2]string{{"↑↓", "pick"}, {"↵", "move"}, {"esc", "cancel"}})
 }
@@ -810,9 +865,12 @@ func (m *Model) viewAgentPick() string {
 	if len(shown) == 0 {
 		b.WriteString(spaces(formLabelColumn) + mutedStyle.Render("(no CLI matches)") + "\n")
 	} else {
-		for _, row := range agentPickWindow(shown, m.agentPickName(), m.agentPickDisabled(), inner, room) {
+		words := map[int]bool{}
+		for i, row := range agentPickWindow(shown, m.agentPickName(), m.agentPickDisabled(), inner, room) {
+			words[1+i] = true
 			b.WriteString(spaces(formLabelColumn) + row + "\n")
 		}
+		m.tapAgentPickRows(words)
 	}
 	b.WriteString(m.viewPickRows())
 	b.WriteString(accountRows)

@@ -1070,6 +1070,8 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 
 **Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q / ctrl+\ back to manager` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
+**Swipe the list.** In the phone frame a one-finger drag, which the client sends as wheel notches, scrolls the list three entries a notch. The cursor stays where it was until the list would carry it off screen, and then rides along at the edge, so the session the next key acts on is always the one drawn boxed. A tap on `↑ 7 more` or `↓ 7 more` turns half a page. On the desk, a notch over the list beside a preview still does nothing, so it cannot move the cursor out from under the keys.
+
 **Tap the dialogs too.** Every dialog the board floats (Settings, the key map, quick actions, the new-session box, Move, the confirms and the welcome screen) takes taps the way the list does:
 
 - A tap on a hint in the dialog's foot presses its key. `y/↵` and `n/esc` press whichever key is under the tap, and `↑↓` presses the arrow under it.

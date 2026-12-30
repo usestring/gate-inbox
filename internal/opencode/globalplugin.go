@@ -27,8 +27,16 @@ package opencode
 //     system text, the way a launched session's server instructions ride
 //     every request.
 //
-// A launched session runs on a private server whose environment already
-// names its row, so the plugin leaves it alone and nothing is said twice.
+// A launched session's server already names its row and carries the steering,
+// so the plugin adds neither and nothing is said twice. What it does for a
+// launched session too is tell the board which model the session runs on:
+// opencode's picker says nothing to the board, so each turn's first request
+// is checked for a model the session moved to, and the change is handed to
+// `gate-inbox hook model-picked`. The row is the one the server was started
+// for (envname.OpencodeRow), the one the launch bound the session to, or the
+// adopted pane's. It asks at the request rather than listening for opencode's
+// events because opencode loads plugins late: a session's first events can
+// pass before the plugin is listening.
 
 import (
 	"bytes"

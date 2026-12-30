@@ -383,7 +383,7 @@ func (m *Model) refPickerCard(budget int) string {
 	p := &m.refPicker
 	// Narrower than the other pickers go: a reference is read here at any width, and each
 	// target wraps rather than being cut.
-	width := max(16, min(88, m.width-4))
+	width := max(16, min(88, m.cardMaxWidth()))
 	inner := max(8, cardInnerWidth(width))
 	if p.cursor >= len(p.rows) {
 		p.cursor = max(0, len(p.rows)-1)

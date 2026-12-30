@@ -1082,6 +1082,8 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - A tap outside a dialog that only browses (the key map, Settings, quick actions, the pickers) closes it. Outside a form or a confirm it does nothing, so a stray tap does not throw away what you typed or decided. A confirm still never answers from a stray tap: only its own hints answer it.
 - A one-finger drag, which the client sends as wheel notches, steps a dialog the way `↑` and `↓` do.
 
+Below sixty columns every dialog takes the screen's full width with a one-column pad, not the desk's two-column margin and three-column pad. That leaves 44 of 48 columns for the content, so Settings shows its labels whole (`ask before restarting`). In the new-session form the CLI is one `◂ claude ▸` row until you move to it, so the name, prompt and directory fields stay on screen.
+
 Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is the action's description, with its key after it in the short form (`^g`) only when it has one, so the actions with no key, which quick actions is the only way to reach, are no longer cut at twenty characters. Tap `… 67 more, type to narrow` to page down, or type to filter.
 
 **Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.

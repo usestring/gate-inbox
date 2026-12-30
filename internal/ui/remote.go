@@ -336,7 +336,7 @@ func (m *Model) finishRemoteAttach(msg remoteAttachDone) tea.Cmd {
 }
 
 func (m *Model) viewRemoteSessions() string {
-	width := max(24, min(96, m.width-4))
+	width := max(24, min(96, m.cardMaxWidth()))
 	inner := cardInnerWidth(width)
 	hints := [][2]string{{"↑↓", "pick"}, {"↵", "attach"}, {"r", "refresh"}, {"esc", "back"}}
 	rows := m.remoteRows()

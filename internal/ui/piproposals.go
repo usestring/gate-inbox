@@ -131,7 +131,7 @@ func (m *Model) viewPiProposals() string {
 	s := &m.settings.piProposals
 	width := max(m.cardWidth(), 76)
 	if m.width >= 28 {
-		width = min(width, m.width-4)
+		width = min(width, m.cardMaxWidth())
 	}
 	inner := max(cardInnerWidth(width)-4, 20)
 	wrap := func(label, text string, style fastStyle) string {

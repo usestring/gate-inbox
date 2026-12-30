@@ -1075,6 +1075,8 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 
 **A kill takes `y`.** On a phone the way to a kill is Enter to run the action, then Enter to confirm it, which one double tap on the return key sends. So in the phone frame a dialog whose answer takes something away (kill, delete, restart, merge, close a pull request) does not take Enter as yes: Enter leaves it up, `y` answers, and its foot leads with `n/esc cancel`. A dialog that only brings something back (restore, revive) keeps Enter, and so does the desk.
 
+**Quitting takes two presses.** Inside a session `ctrl+q` goes back to the list, and on the list the same chord quits the board, so a doubled or late press used to leave a phone on a bare shell. In the phone frame the first `ctrl+q` on the list only arms: the status bar reads `ctrl+q again to quit the board · sessions keep running`. A second press within three seconds quits. A press that lands within 0.3 seconds of the first is taken as a bounce and ignored, and any other key ends the arm. `ctrl+c` still quits at once, and the desk still quits on one press.
+
 **Swipe the list.** In the phone frame a one-finger drag, which the client sends as wheel notches, scrolls the list three entries a notch. The cursor stays where it was until the list would carry it off screen, and then rides along at the edge, so the session the next key acts on is always the one drawn boxed. A tap on `↑ 7 more` or `↓ 7 more` turns half a page. On the desk, a notch over the list beside a preview still does nothing, so it cannot move the cursor out from under the keys.
 
 **Tap the dialogs too.** Every dialog the board floats (Settings, the key map, quick actions, the new-session box, Move, the confirms and the welcome screen) takes taps the way the list does:
@@ -1091,9 +1093,9 @@ Below sixty columns every dialog takes the screen's full width with a one-column
 
 Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is the action's description, with its key after it in the short form (`^g`) only when it has one, so the actions with no key, which quick actions is the only way to reach, are no longer cut at twenty characters. Tap `… 67 more, type to narrow` to page down, or type to filter.
 
-**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.
+**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field with `esc` keeps the filter, and the status bar says `filter kept · esc again clears it`: a second `esc` on the list clears it and brings every session back. The desk keeps the filter on a second `esc`.
 
-**Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e.
+**Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e. A word the session's pane folded at its edge reads whole on the card (`the PR`, not `th e PR`).
 
 - Tap a choice once to arm it; the row then reads `tap again`.
 - Tap it a second time within four seconds to answer.

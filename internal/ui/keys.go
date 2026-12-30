@@ -18,6 +18,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if modifierPress(msg) {
 		return m, nil
 	}
+	// An armed quit waits for the quit key on the list again; any other key,
+	// or the same chord on another screen, ends it (see quitarm.go).
+	if action, bound := m.action(keymap.ContextList, msg); m.mode != modeList || !bound || action != keymap.Quit {
+		m.dropQuitArm()
+	}
 	if m.mode == modeRemoteSessions {
 		return m.handleRemoteSessionsKey(msg)
 	}
@@ -215,6 +220,9 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.escBulk()
 		return m, nil
 	}
+	if cmd, cleared := m.escKeptFilter(msg); cleared {
+		return m, cmd
+	}
 
 	// A status jump is read ahead of the artifact row's refusals for the
 	// same reason a group number is: it acts on the list rather than on the
@@ -273,6 +281,9 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	if !bound {
 		return m, nil
+	}
+	if action == keymap.Quit {
+		return m.quitKey()
 	}
 	return m.runListAction(action, msg)
 }
@@ -1049,6 +1060,7 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// query, so a key meant to back out read as sessions gone
 		// missing. Deleting the text clears it (ctrl+u wipes the field).
 		m.searching = false
+		m.noteKeptFilter()
 	case "backspace":
 		if runes := []rune(m.search); len(runes) > 0 {
 			m.search = string(runes[:len(runes)-1])

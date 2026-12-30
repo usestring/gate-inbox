@@ -179,3 +179,105 @@ func TestCodexTurnHookKeepsAModelTheRolloutMovedTo(t *testing.T) {
 		})
 	}
 }
+
+// opencodeHarness is a harness whose stand-in for opencode runs as opencode
+// does, with a profile that lists its models, one open to any under its
+// prefix, and one opencode cannot run on.
+func opencodeHarness(t *testing.T) *sessionHarness {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "fake-opencode")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return newSessionHarnessWithConfig(t, sessionConfig+fmt.Sprintf(`
+[tools.oc]
+command = %q
+mcp = "opencode"
+revive_command = "%s"
+default_status = "idle"
+
+[providers.listed]
+wire = "chat"
+base_url = "https://listed.invalid"
+models = ["m1", "m2"]
+
+[providers.open]
+wire = "chat"
+base_url = "https://open.invalid"
+model_prefix = "vendor/"
+models = ["m1"]
+
+[providers.unlisted]
+wire = "chat"
+base_url = "https://unlisted.invalid"
+`, bin, bin))
+}
+
+// A switch inside an opencode session records provider and model together:
+// between a profile's models, off a profile onto one of opencode's own
+// logins, back onto a profile, and between logins. What the next launch could
+// not start on, a default nobody picked and a fallback's model change
+// nothing.
+func TestOpencodeModelPickedRecordsProviderAndModelTogether(t *testing.T) {
+	t.Parallel()
+	h := opencodeHarness(t)
+	type target struct{ provider, account, model string }
+	for i, tc := range []struct {
+		name         string
+		from         target
+		fallbackFrom string
+		payload      string
+		want         target
+	}{
+		{"a profile to an own login", target{"listed", "", "listed/m1"}, "", `{"provider":"opencode","model":"free"}`, target{"", "", "opencode/free"}},
+		{"before the session's first turn", target{"listed", "", "listed/m1"}, "", `{"provider":"opencode","model":"free","seen":true}`, target{"", "", "opencode/free"}},
+		{"another model of the profile", target{"listed", "", "listed/m1"}, "", `{"provider":"listed","model":"m2"}`, target{"listed", "", "listed/m2"}},
+		{"one profile to another", target{"listed", "", "listed/m1"}, "", `{"provider":"open","model":"any"}`, target{"open", "", "open/any"}},
+		{"an own login to another", target{"", "work", "opencode/free"}, "", `{"provider":"vendor","model":"org/m9"}`, target{"", "work", "vendor/org/m9"}},
+		{"an own login to a profile, off its account", target{"", "work", "opencode/free"}, "", `{"provider":"listed","model":"m1"}`, target{"listed", "", "listed/m1"}},
+		{"a switch on a row nobody picked for", target{}, "", `{"provider":"opencode","model":"free"}`, target{"", "", "opencode/free"}},
+		{"the default on a row nobody picked for", target{}, "", `{"provider":"opencode","model":"free","seen":true}`, target{}},
+		{"a model the profile does not list", target{"listed", "", "listed/m1"}, "", `{"provider":"listed","model":"m9"}`, target{"listed", "", "listed/m1"}},
+		{"a profile opencode cannot run on", target{"listed", "", "listed/m1"}, "", `{"provider":"unlisted","model":"m1"}`, target{"listed", "", "listed/m1"}},
+		{"a row waiting to go back on its profile", target{}, "listed", `{"provider":"opencode","model":"free"}`, target{}},
+		{"no provider", target{"listed", "", "listed/m1"}, "", `{"model":"m2"}`, target{"listed", "", "listed/m1"}},
+		{"no model", target{"listed", "", "listed/m1"}, "", `{"provider":"listed","model":""}`, target{"listed", "", "listed/m1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := store.Session{ID: fmt.Sprintf("ocm%05d", i), Name: tc.name, Tool: "oc", Cwd: h.caller.Cwd, Group: h.caller.Group, Status: status.Dead}
+			if err := h.store.CreateSession(row); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.store.SetFallbackTarget(row.ID, tc.fallbackFrom, tc.from.provider, tc.from.account, tc.from.model); err != nil {
+				t.Fatal(err)
+			}
+			ModelPickedHook(h.sessions.configDir, row.ID, []byte(tc.payload))
+			got, err := h.store.Get(row.ID)
+			if err != nil || (target{got.Provider, got.Account, got.Model}) != tc.want || got.FallbackFrom != tc.fallbackFrom {
+				t.Fatalf("row is on %q, account %q, model %q, fallback from %q (%v); want %+v", got.Provider, got.Account, got.Model, got.FallbackFrom, err, tc.want)
+			}
+		})
+	}
+}
+
+// A child spawned after the switch, naming nothing, runs where its parent
+// runs now, not where the parent was launched.
+func TestAChildInheritsTheModelItsOpencodeParentSwitchedTo(t *testing.T) {
+	t.Parallel()
+	h := opencodeHarness(t)
+	parent, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "oc", Name: "parent", Provider: "listed", Model: "m1"})
+	if err != nil || parent.Provider != "listed" || parent.Model != "listed/m1" {
+		t.Fatalf("Create parent = %+v, %v", parent, err)
+	}
+	for _, tc := range []struct{ payload, provider, model string }{
+		{`{"provider":"listed","model":"m2"}`, "listed", "listed/m2"},
+		{`{"provider":"opencode","model":"free"}`, "", "opencode/free"},
+		{`{"provider":"vendor","model":"m1"}`, "", "vendor/m1"},
+	} {
+		ModelPickedHook(h.sessions.configDir, parent.ID, []byte(tc.payload))
+		child, err := h.sessions.Create(parent.ID, CreateSessionOptions{Name: "child"})
+		if err != nil || child.Provider != tc.provider || child.Model != tc.model {
+			t.Fatalf("after %s the child is on %q with %q (%v); want %q with %q", tc.payload, child.Provider, child.Model, err, tc.provider, tc.model)
+		}
+	}
+}

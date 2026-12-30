@@ -183,7 +183,8 @@ func runHook(ctx context.Context, in io.Reader, out io.Writer, args []string, se
 			sessioncmd.EffortPickedHook(configDir, sessionID, payload)
 		}
 	case "model-picked":
-		// The plugin's model mod, after the session switched model.
+		// The plugin's model mod, or the opencode plugin, after the session
+		// switched model.
 		if payload, err := io.ReadAll(io.LimitReader(in, 1<<16)); err == nil {
 			sessioncmd.ModelPickedHook(configDir, sessionID, payload)
 		}

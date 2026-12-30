@@ -447,7 +447,9 @@ func BackOn(cfg config.Config, toolName string, tool config.Tool, name, model st
 // be one of them. Otherwise a claude session keeps a Claude model or alias,
 // which its own login and a proxy's Claude aliases serve, and a codex session
 // a model its own login serves or, on a provider, any model the provider's
-// own list offered it. Other CLIs keep none.
+// own list offered it. An opencode session keeps any model of a provider open
+// to more than it lists; its own logins' models are the caller's to judge, as
+// they name their login. Other CLIs keep none.
 func KeepsModel(cfg config.Config, toolName string, tool config.Tool, name, model string) bool {
 	model = strings.TrimSpace(model)
 	harness, err := Harness(toolName, tool)
@@ -468,6 +470,8 @@ func KeepsModel(cfg config.Config, toolName string, tool config.Tool, name, mode
 		return isClaudeModel(model)
 	case HarnessCodex:
 		return name != "" || ownLoginServes(harness, model)
+	case HarnessOpencode:
+		return name != ""
 	}
 	return false
 }

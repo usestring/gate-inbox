@@ -180,11 +180,21 @@ model, and the session follows the CLI's default again. A model Claude Code
 fell back to by itself, the model a subagent or a skill runs on, and a
 switch while the session waits to go back on a provider it fell off are
 never kept. In Codex, a model changed with its `/model` picker is kept when
-the first turn on it ends; Plan mode's model is not kept. A model is kept
-only when the next launch can start on it: on a provider that lists its
-models, one of them; otherwise a Claude model or alias for Claude Code, and
-for Codex on its own login a model OpenAI names. A session that never
-switched keeps following the default.
+the first turn on it ends; Plan mode's model is not kept. In OpenCode, a
+model picked in its TUI is kept once the next turn starts on it, together
+with its provider: a model of a configured profile puts the session on that
+profile, and one of OpenCode's own logins (`opencode/...`, `anthropic/...`)
+takes it off its profile onto the own login, for good, so no relaunch puts it
+back. The profile's key is then no longer read for it, and a subagent's model
+is never kept. The first model of a session that was launched with none may
+be OpenCode's own default, so it is not kept; a later switch is. This needs
+the board's OpenCode plugin (`[opencode] setup`, on by default), and a session
+on a server of its own has to have been launched by a board that has this. A
+session spawned from it that names no provider, model or account runs where
+it now does. A model is kept only when the next launch can start on it: on a
+provider that lists its models, one of them; otherwise a Claude model or alias
+for Claude Code, and for Codex on its own login a model OpenAI names. A session
+that never switched keeps following the default.
 
 The level is put after a launch's extra arguments and restart flags, so an
 `--effort` among them gives way to it. Set a session's level on the form, or

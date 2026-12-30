@@ -1,6 +1,8 @@
 // Gate Inbox writes, rewrites and removes this file; edits to it do not last.
 // It gives an opencode session the board adopted what a launched one has, and
-// does nothing for any other session: see internal/opencode/globalplugin.go.
+// tells the board which model a session of either kind moved to; it does
+// nothing for any other session: see internal/opencode/globalplugin.go.
+import { spawn } from "child_process";
 import { accessSync, constants, readFileSync, readdirSync, renameSync, writeFileSync } from "fs";
 
 const home = __HOME__;
@@ -104,6 +106,19 @@ const launchedRow = (sessionID) => {
   }
 };
 
+// reportModel hands the board the model a row's session runs on. It is told
+// and forgotten: nothing waits on it, and a failure is the board's loss only.
+const reportModel = (row, model, seen) => {
+  const env = { ...process.env, GATE_INBOX_SESSION_ID: row, GATE_INBOX_HOME: home };
+  delete env.OPENCODE_SERVER_PASSWORD;
+  delete env.OPENCODE_PASSWORD;
+  const child = spawn(bin, ["hook", "model-picked"], { env, stdio: ["pipe", "ignore", "ignore"], timeout: 30000 });
+  child.on("error", () => {});
+  child.stdin.on("error", () => {});
+  child.stdin.end(JSON.stringify({ provider: model.providerID, model: model.id, seen }));
+  child.unref();
+};
+
 const writeWhole = (path, content) => {
   const staging = path + "." + process.pid + ".part";
   writeFileSync(staging, content, { mode: 0o644 });
@@ -118,6 +133,27 @@ export default {
     // command -> sessionID of the shell tool call about to run it.
     const pending = new Map();
     const reported = new Map();
+    // sessionID -> the model its last turn ran on, "<provider>/<model>".
+    const models = new Map();
+
+    // noteModel tells the board when a session's own model is not the one its
+    // last turn ran on. The model is the session's, not the request's, and a
+    // subagent's session (one with a parent) is not the row's. The first
+    // model seen of a session is marked: it may only be opencode's default.
+    const noteModel = async (sessionID, adopted) => {
+      try {
+        const row = process.env.GATE_INBOX_OPENCODE_ROW || launchedRow(sessionID) || adopted;
+        if (!row || !rowPattern.test(row)) return;
+        const session = await ctx.session.get({ sessionID });
+        const model = session?.model;
+        if (!model?.providerID || !model.id || session.parentID) return;
+        const name = model.providerID + "/" + model.id;
+        const last = models.get(sessionID);
+        if (last === name) return;
+        models.set(sessionID, name);
+        reportModel(row, model, last === undefined);
+      } catch {}
+    };
 
     const bind = (sessionID, marker) => {
       bound.set(sessionID, marker);
@@ -143,6 +179,7 @@ export default {
         const sessionID = pending.get(shell?.command);
         pending.delete(shell?.command);
         if (!env) return;
+        delete env.GATE_INBOX_OPENCODE_ROW;
         if (onSharedServer()) {
           // The board's shared server runs every launched session's shells.
           // Its password would let one of them read and drive all the
@@ -176,7 +213,10 @@ export default {
       try {
         const sessionID = request?.sessionID;
         if (!sessionID || !Array.isArray(request.system)) return;
-        if (!boardUp()) return;
+        if (!boardUp()) {
+          noteModel(sessionID);
+          return;
+        }
         let marker = bound.get(sessionID);
         if (marker) {
           const current = readMarker(marker.server, marker.pane);
@@ -187,9 +227,10 @@ export default {
         }
         if (!marker) {
           marker = markedSession(sessionID);
-          if (!marker) return;
-          bound.set(sessionID, marker);
+          if (marker) bound.set(sessionID, marker);
         }
+        noteModel(sessionID, marker?.row);
+        if (!marker) return;
         request.system.push({ type: "text", text: steering });
       } catch {}
     });

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/parentseal"
 )
@@ -74,8 +75,8 @@ func (a Attach) StartPrivate(ctx context.Context) (*Private, error) {
 	// is handed to reach it.
 	p.cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return key == PasswordEnv || key == "OPENCODE_PASSWORD"
-	}), PasswordEnv+"="+password)
+		return key == PasswordEnv || key == "OPENCODE_PASSWORD" || key == envname.OpencodeRow
+	}), PasswordEnv+"="+password, envname.OpencodeRow+"="+a.Row)
 	p.cmd.Dir = a.Dir
 	p.cmd.Stdout, p.cmd.Stderr = logFile, logFile
 	if err := p.cmd.Start(); err != nil {

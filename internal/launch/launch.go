@@ -628,6 +628,7 @@ var parentEnvBlocklist = map[string]bool{
 	envname.SkipPermissions: true,
 	envname.PiGate:          true,
 	envname.EffortHold:      true,
+	envname.OpencodeRow:     true,
 }
 
 // inheritParentEnv carries the operator's own shell environment into a

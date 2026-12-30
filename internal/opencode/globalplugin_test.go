@@ -5,10 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/tmuxtest"
 )
 
@@ -141,7 +144,12 @@ const steps = JSON.parse(readFileSync(stepsFile, "utf8"));
 const hooks = {};
 const reg = (domain) => ({ hook: async (name, fn) => { hooks[domain + "." + name] = fn; } });
 const mod = await import(plugin);
-await mod.default.setup({ tool: reg("tool"), shell: reg("shell"), session: reg("session") });
+const infos = {};
+const session = { ...reg("session"), get: async ({ sessionID }) => {
+  if (!infos[sessionID]) throw new Error("no such session");
+  return infos[sessionID];
+} };
+await mod.default.setup({ tool: reg("tool"), shell: reg("shell"), session });
 for (const step of steps) {
   if (step.op === "rm") { rmSync(step.path, { force: true }); console.log("{}"); continue; }
   if (step.op === "write") { writeFileSync(step.path, step.content.replaceAll("__PID__", String(process.pid))); console.log("{}"); continue; }
@@ -159,6 +167,10 @@ for (const step of steps) {
     continue;
   }
   if (step.op === "context") {
+    if (step.model) {
+      const [providerID, id] = step.model.split("/");
+      infos[step.session] = { id: step.session, parentID: step.parent, model: { providerID, id, variant: "default" } };
+    }
     const request = { sessionID: step.session, system: [] };
     await hooks["session.context"](request);
     console.log(JSON.stringify({ system: request.system }));
@@ -175,6 +187,10 @@ type harnessStep struct {
 	Env     map[string]string `json:"env,omitempty"`
 	Tool    string            `json:"tool,omitempty"`
 	Input   map[string]any    `json:"input,omitempty"`
+	// Model is the session's own model, "<provider>/<model>", and Parent the
+	// session it is a subagent of.
+	Model  string `json:"model,omitempty"`
+	Parent string `json:"parent,omitempty"`
 }
 
 type harnessResult struct {
@@ -186,7 +202,7 @@ type harnessResult struct {
 	} `json:"system"`
 }
 
-func runHarness(t *testing.T, node, plugin string, steps []harnessStep) []harnessResult {
+func runHarness(t *testing.T, node, plugin string, steps []harnessStep, env ...string) []harnessResult {
 	t.Helper()
 	dir := t.TempDir()
 	harness := filepath.Join(dir, "harness.mjs")
@@ -199,7 +215,7 @@ func runHarness(t *testing.T, node, plugin string, steps []harnessStep) []harnes
 		t.Fatal(err)
 	}
 	cmd := exec.Command(node, harness, plugin, stepsFile)
-	cmd.Env = tmuxtest.Environ()
+	cmd.Env = append(tmuxtest.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("harness: %v\n%s", err, out)
@@ -365,5 +381,103 @@ func TestGlobalPluginGivesSharedServerShellsTheirRow(t *testing.T) {
 	}
 	if got := results[5].Input; len(got) != 1 || got["name"] != "x" {
 		t.Fatalf("tool input changed: %v", got)
+	}
+}
+
+// modelPlugin registers a plugin whose binary appends each report it is
+// handed, as "<row> <arguments> <payload>", to the file reports reads.
+func modelPlugin(t *testing.T) (p Plugin, path string, reports func(want int) []string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "reports")
+	bin := filepath.Join(t.TempDir(), "gate-inbox")
+	script := "#!/bin/sh\nline=\"$GATE_INBOX_SESSION_ID $* $(cat)\"\nprintf '%s\\n' \"$line\" >> '" + log + "'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p = Plugin{Home: t.TempDir(), Bin: bin, Tools: []string{"opencode"}, Steering: "S"}
+	dir := t.TempDir()
+	if _, err := RegisterPlugin(dir, p); err != nil {
+		t.Fatal(err)
+	}
+	return p, PluginPath(dir, p.Home), func(want int) []string {
+		t.Helper()
+		var lines []string
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			raw, _ := os.ReadFile(log)
+			if lines = strings.Split(strings.TrimSpace(string(raw)), "\n"); len(lines) >= want {
+				break
+			}
+		}
+		// Each report is its own process, so they land in any order.
+		slices.Sort(lines)
+		return lines
+	}
+}
+
+// A session on a server of its own reports, as the row that server was
+// started for, the first model it runs on and each one it moves to; a turn on
+// the same model, a subagent's session and a session opencode cannot read
+// report nothing, and no shell learns the row the server reports as.
+func TestGlobalPluginReportsTheModelASessionMovesTo(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	_, plugin, reports := modelPlugin(t)
+	results := runHarness(t, node, plugin, []harnessStep{
+		{Op: "context", Session: "ses_a", Model: "acme/m1"},
+		{Op: "context", Session: "ses_a", Model: "acme/m1"},
+		{Op: "context", Session: "ses_sub", Model: "acme/small", Parent: "ses_a"},
+		{Op: "context", Session: "ses_unknown"},
+		{Op: "context", Session: "ses_a", Model: "opencode/free"},
+		{Op: "context", Session: "ses_a", Model: "opencode/free"},
+		{Op: "shell", Session: "ses_a", Command: "env", Env: map[string]string{"GATE_INBOX_SESSION_ID": "rowA", envname.OpencodeRow: "rowA"}},
+	}, envname.OpencodeRow+"=rowA")
+	want := []string{
+		`rowA hook model-picked {"provider":"acme","model":"m1","seen":true}`,
+		`rowA hook model-picked {"provider":"opencode","model":"free","seen":false}`,
+	}
+	if got := reports(len(want)); !slices.Equal(got, want) {
+		t.Fatalf("reports = %q, want %q", got, want)
+	}
+	if env := results[6].Env; env[envname.OpencodeRow] != "" || env["GATE_INBOX_SESSION_ID"] != "rowA" {
+		t.Fatalf("shell env = %v, want its row without the server's", env)
+	}
+}
+
+// On a server many sessions share, a session reports as the row its launch
+// bound it to, an adopted one as its pane's, and any other not at all.
+func TestGlobalPluginReportsAModelAsTheSessionsOwnRow(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	p, plugin, reports := modelPlugin(t)
+	live := strconv.Itoa(os.Getpid())
+	for path, content := range map[string]string{
+		filepath.Join(BindingsDir(p.Home), "ses_bound"):     "rowB tokB\n",
+		filepath.Join(p.Home, "hooks", "adopted", "4242%7"): "rowC " + live + " opencode ses_adopted\n",
+		filepath.Join(p.Home, "manager.lock"):               live + "\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The row a shared server's own environment names is whichever pane
+	// happened to start it.
+	runHarness(t, node, plugin, []harnessStep{
+		{Op: "context", Session: "ses_other", Model: "acme/m1"},
+		{Op: "context", Session: "ses_bound", Model: "acme/m1"},
+		{Op: "context", Session: "ses_adopted", Model: "acme/m2"},
+	}, "GATE_INBOX_SESSION_ID=stranger")
+	want := []string{
+		`rowB hook model-picked {"provider":"acme","model":"m1","seen":true}`,
+		`rowC hook model-picked {"provider":"acme","model":"m2","seen":true}`,
+	}
+	if got := reports(len(want)); !slices.Equal(got, want) {
+		t.Fatalf("reports = %q, want %q", got, want)
 	}
 }

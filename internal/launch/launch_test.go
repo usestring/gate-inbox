@@ -1237,6 +1237,7 @@ func TestEnvironmentGivesAClaudeAnHourPromptCache(t *testing.T) {
 // gets nothing, inherited or not.
 func TestEnvironmentSetsTheEffortHoldFromTheToolBlock(t *testing.T) {
 	t.Setenv(envname.EffortHold, "off")
+	t.Setenv(envname.OpencodeRow, "other")
 	manager := hooks.NewManager(t.TempDir())
 	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
 	_, env, err := Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", "", "", "", false, nil)
@@ -1248,7 +1249,7 @@ func TestEnvironmentSetsTheEffortHoldFromTheToolBlock(t *testing.T) {
 		t.Fatalf("hold_effort = false: %s = %q, want off (err %v)", envname.EffortHold, env[envname.EffortHold], err)
 	}
 	plain := config.Tool{Command: "cat"}
-	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "" {
-		t.Fatalf("plain tool env %s = %q, want none (err %v)", envname.EffortHold, env[envname.EffortHold], err)
+	if _, env, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", "", "", "", false, nil); err != nil || env[envname.EffortHold] != "" || env[envname.OpencodeRow] != "" {
+		t.Fatalf("plain tool env %s = %q and %s = %q, want neither (err %v)", envname.EffortHold, env[envname.EffortHold], envname.OpencodeRow, env[envname.OpencodeRow], err)
 	}
 }

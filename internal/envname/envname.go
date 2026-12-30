@@ -43,6 +43,12 @@ const (
 	// that loads it; "on" keeps the turn at the level it began at. Set on
 	// every claude launch and never inherited.
 	EffortHold = "GATE_INBOX_EFFORT_HOLD"
+	// OpencodeRow is the row an opencode server of its own runs for, which
+	// the board's opencode plugin reports that server's model switches as.
+	// The plugin takes it out of the shells the session runs: an opencode
+	// started in one inherits GATE_INBOX_SESSION_ID, and must not report its
+	// own model as the session's.
+	OpencodeRow = "GATE_INBOX_OPENCODE_ROW"
 	// TypeSafeKey is the TypeSafe API key the board asks the JEV classifier
 	// with.
 	TypeSafeKey = "TYPESAFE_API_KEY"

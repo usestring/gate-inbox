@@ -19,6 +19,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/boardhelper"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/envname"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/logging"
@@ -55,6 +56,10 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	}
 	exe, err := os.Executable()
 	if err != nil {
+		return err
+	}
+	// Set below only for a server that is this session's alone.
+	if err := os.Unsetenv(envname.OpencodeRow); err != nil {
 		return err
 	}
 	attach := opencode.Attach{
@@ -142,6 +147,10 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	}
 	if standby != nil {
 		return runTUI(confined, extra, standby)
+	}
+	if extra == nil && attach.Row != "" {
+		// The TUI starts this session's server itself.
+		extra = map[string]string{envname.OpencodeRow: attach.Row}
 	}
 	return execTUI(confined, extra)
 }

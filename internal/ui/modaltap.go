@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -181,7 +182,7 @@ func (m *Model) tapModal(x, y int, browse bool) (tea.Model, tea.Cmd) {
 		model, cmd, _ := m.pressKeys("up", max(1, hit.bodyN/2))
 		return model, cmd
 	}
-	if strings.Contains(line, "more below…") || strings.Contains(line, "↕ more…") {
+	if strings.Contains(line, "more below…") || strings.Contains(line, "↕ more…") || moreCount.MatchString(line) {
 		model, cmd, _ := m.pressKeys("down", max(1, hit.bodyN/2))
 		return model, cmd
 	}
@@ -207,6 +208,9 @@ func (m *Model) tapModal(x, y int, browse bool) (tea.Model, tea.Cmd) {
 	press, _ := keyPressFor(key)
 	return m.handleKey(press)
 }
+
+// moreCount matches a list's "… 68 more" tail row.
+var moreCount = regexp.MustCompile(`… \d+ more`)
 
 // pressKeys presses a key n times, as a burst of arrow taps would.
 func (m *Model) pressKeys(key string, n int) (tea.Model, tea.Cmd, bool) {

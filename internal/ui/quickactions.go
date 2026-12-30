@@ -328,7 +328,13 @@ func (m *Model) viewQuickActions() string {
 		m.actions.cursor = max(0, len(matches)-1)
 	}
 	var b strings.Builder
-	b.WriteString(keyStyle.Render("❯ ") + m.actions.input.View() + "\n\n")
+	// The phone layout marks the picked row with the same ❯, and two on
+	// adjacent lines read as a double cursor; the palette also opens on :.
+	prompt := "❯ "
+	if m.phoneKeys() {
+		prompt = ": "
+	}
+	b.WriteString(keyStyle.Render(prompt) + m.actions.input.View() + "\n\n")
 	if _, ok := strings.CutPrefix(strings.TrimSpace(m.actions.input.Value()), relayask.OpenNativeApproval); ok {
 		b.WriteString(valueStyle.Render("Open the exact Codex approval") + "\n")
 		return m.cardSized(width, "▸ Quick actions", strings.TrimRight(b.String(), "\n"),
@@ -338,6 +344,9 @@ func (m *Model) viewQuickActions() string {
 		b.WriteString(mutedStyle.Render("no action matches") + "\n")
 	}
 
+	if m.phoneKeys() {
+		return m.viewQuickActionsPhone(width, &b, matches)
+	}
 	keyColumn := 0
 	for _, entry := range matches {
 		keyColumn = max(keyColumn, textfmt.Width(entry.key))
@@ -364,17 +373,7 @@ func (m *Model) viewQuickActions() string {
 	end := min(len(matches), start+rows)
 	// The input and the blank line under it come first, then one line per
 	// match in the window.
-	items := map[int]int{}
-	for i := start; i < end; i++ {
-		items[2+i-start] = i
-	}
-	m.tapModalRows(modalRows{items: items, selected: m.actions.cursor, pick: func(i int) { m.actions.cursor = i },
-		again: func(int, string) string {
-			if entry := matches[min(m.actions.cursor, len(matches)-1)]; m.tapRefusedAction(entry.action, entry.key) {
-				return ""
-			}
-			return "enter"
-		}})
+	m.tapQuickActionRows(matches, start, end)
 	for i := start; i < end; i++ {
 		entry := matches[i]
 		selected := i == m.actions.cursor
@@ -404,4 +403,21 @@ func (m *Model) viewQuickActions() string {
 	}
 	return m.cardSized(width, "▸ Quick actions", strings.TrimRight(b.String(), "\n"),
 		[][2]string{{"type", "filter"}, {"↑↓", "pick"}, {"↵", "run"}, {"esc", "close"}})
+}
+
+// tapQuickActionRows registers the window of matches shown as tap targets.
+// The input and the blank line under it come first, then one line per match.
+// A second tap runs the action, unless it is one a tap never runs.
+func (m *Model) tapQuickActionRows(matches []quickActionEntry, start, end int) {
+	items := map[int]int{}
+	for i := start; i < end; i++ {
+		items[2+i-start] = i
+	}
+	m.tapModalRows(modalRows{items: items, selected: m.actions.cursor, pick: func(i int) { m.actions.cursor = i },
+		again: func(int, string) string {
+			if entry := matches[min(m.actions.cursor, len(matches)-1)]; m.tapRefusedAction(entry.action, entry.key) {
+				return ""
+			}
+			return "enter"
+		}})
 }

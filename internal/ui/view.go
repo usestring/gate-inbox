@@ -976,7 +976,7 @@ func (m *Model) defaultRowLegend() legendSection {
 	openKey := m.tightCap(keymap.ContextList, keymap.Open)
 	if row.isGroup {
 		action := "fold"
-		if m.collapsed[row.group] {
+		if m.groupFolded(row.group) {
 			action = "unfold"
 		}
 		pairs := [][2]string{{openKey, action}}
@@ -1158,7 +1158,7 @@ func (m *Model) rowLegend() legendSection {
 	}
 	if row.isGroup {
 		foldAction := "fold"
-		if m.collapsed[row.group] {
+		if m.groupFolded(row.group) {
 			foldAction = "unfold"
 		}
 		pairs := [][2]string{{m.tightCap(keymap.ContextList, keymap.Open), foldAction}}

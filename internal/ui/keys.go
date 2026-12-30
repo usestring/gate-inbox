@@ -373,7 +373,7 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 			return m, nil
 		}
 		if entry, ok := m.selectedRow(); ok && entry.isGroup {
-			if m.collapsed[entry.group] {
+			if m.groupFolded(entry.group) {
 				m.toggleCollapse()
 			}
 			return m, nil
@@ -398,7 +398,7 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		if entry, ok := m.cursorRow(); ok && m.foldUnderHead(entry) {
 			return m, nil
 		}
-		if entry, ok := m.selectedRow(); ok && entry.isGroup && !m.collapsed[entry.group] {
+		if entry, ok := m.selectedRow(); ok && entry.isGroup && !m.groupFolded(entry.group) {
 			m.toggleCollapse()
 		}
 		return m, nil
@@ -883,7 +883,7 @@ func (m *Model) toggleCollapse() {
 	if path == "" {
 		return
 	}
-	m.collapsed[path] = !m.collapsed[path]
+	m.setGroupFolded(path, !m.groupFolded(path))
 	m.persistCollapsed()
 	m.rebuildRows()
 }

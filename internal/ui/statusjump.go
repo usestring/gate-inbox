@@ -229,7 +229,7 @@ func (m *Model) revealSession(sess store.Session) (int, bool) {
 // openFoldsOver is revealSession without the rebuild.
 func (m *Model) openFoldsOver(sess store.Session) {
 	for path := sess.Group; path != rootGroup; path = parentGroup(path) {
-		delete(m.collapsed, path)
+		m.setGroupFolded(path, false)
 	}
 	parents := make(map[string]string, len(m.sessions))
 	for _, s := range m.sessions {

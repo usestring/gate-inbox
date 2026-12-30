@@ -166,7 +166,9 @@ func (m *Model) viewOnePaneRows(bodyHeight int, footer string) []string {
 
 	// There is no seam to decorate, so the caps fall back to the plain rule --
 	// focused, the top one still carries the mode's title.
-	frame = append(frame, m.topRule(m.width, m.width))
+	if !m.bareTop() {
+		frame = append(frame, m.topRule(m.width, m.width))
+	}
 	frame = append(frame, joinColumns(edge, paintContent(m.paints(), rows, paneWidth, bodyHeight, tone))...)
 	frame = append(frame, m.boundedRuleRow(m.width, m.width, "▄"))
 	for _, line := range splitLines(footer) {
@@ -292,6 +294,9 @@ func (m *Model) railLines(width, height int) []contentLine {
 		meters = []contentLine{m.railFoldHead(railFoldSystem, width)}
 	case tier == dockBrief:
 		meters = []contentLine{{text: m.computerBrief(width)}}
+		if m.phoneBand() {
+			meters[0].bg, meters[0].tone = blockHex(), blockHex()
+		}
 	default:
 		meters = append(meters, m.railFoldHead(railFoldSystem, width))
 		keys := m.routeQuotaRowKeys(len(full))
@@ -302,9 +307,15 @@ func (m *Model) railLines(width, height int) []contentLine {
 		// dock it opens in.
 		meters = m.withQuotaGraph(meters, width, height-len(meters)-1-railListMin)
 	}
+	// On a phone the one-line reading is a band of its own tone, so it
+	// needs no rule to set it off the list: the rule is a session row.
+	meterRule := 1
+	if m.phoneBand() && tier == dockBrief && !m.railFolds[railFoldSystem] {
+		meterRule = 0
+	}
 	listHeight := height
 	if meters != nil {
-		listHeight = height - len(meters) - 1
+		listHeight = height - len(meters) - meterRule
 	}
 	// The opening block only rides a rail with the full dock, and only while
 	// the list keeps the rows the full dock itself promises it. The selected
@@ -371,6 +382,18 @@ func (m *Model) railLines(width, height int) []contentLine {
 	// above it, so both sit at the same place on every terminal however
 	// short the list is: the reader's eye goes to the bottom-left corner for
 	// the machine, and just above it for what the selected agent was asked.
+	//
+	// A phone is the exception for the opening block. Its list is often
+	// shorter than the screen, most of all with the keyboard down, and a
+	// question or reply row pinned to the foot sits twenty blank rows from
+	// the session it is about. There it rides right under the list, and the
+	// blank rows go below it.
+	if opening != nil && m.phoneBand() {
+		listHeight += 1 + len(opening)
+		rows = append(rows, contentLine{rule: true})
+		rows = append(rows, opening...)
+		opening = nil
+	}
 	for len(rows) < listHeight {
 		rows = append(rows, contentLine{})
 	}
@@ -379,7 +402,9 @@ func (m *Model) railLines(width, height int) []contentLine {
 		rows = append(rows, opening...)
 	}
 	if meters != nil {
-		rows = append(rows, contentLine{rule: true})
+		if meterRule > 0 {
+			rows = append(rows, contentLine{rule: true})
+		}
 		rows = append(rows, meters...)
 	}
 	for len(rows) < height {
@@ -1050,8 +1075,12 @@ var selectionBorder = lipgloss.Border{
 // costs a row above the entry and one below it, which a short terminal cannot
 // spare, so there the entry lifts onto the selection band instead -- the same
 // band a row being renamed sits on.
+//
+// A phone frame never boxes it, at any height: the box is drawn from eighth
+// blocks that sit at the cell's edge, and a phone terminal font with any line
+// spacing floats them off the row or seams them. The band is one painted row.
 func (m *Model) cursorBoxed() bool {
-	return !m.short()
+	return !m.short() && !m.phoneKeys()
 }
 
 // renderTreeRow paints one entry: a status dot, the name, and what the

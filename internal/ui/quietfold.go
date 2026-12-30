@@ -40,20 +40,20 @@ func (m *Model) loudGroups() map[string]bool {
 		return m.loud
 	}
 	loud := map[string]bool{}
-	mark := func(group string) {
+	openUp := func(group string) {
 		for path := group; path != rootGroup && !loud[path]; path = parentGroup(path) {
 			loud[path] = true
 		}
 	}
 	for _, sess := range m.listedSessions() {
 		if m.needsPerson(sess) {
-			mark(sess.Group)
+			openUp(sess.Group)
 		}
 	}
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		row := m.rows[m.cursor]
 		if row.isSession() || row.isArtifact() {
-			mark(row.sess.Group)
+			openUp(row.sess.Group)
 		}
 	}
 	m.loud = loud

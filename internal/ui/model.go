@@ -3789,6 +3789,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
 		}
+		if m.mode == modeForm {
+			return m, m.pasteIntoForm(msg)
+		}
 		if m.mode == modeSettings && !m.settingsSubpanelOpen() {
 			var cmd tea.Cmd
 			m.settings.search, cmd = m.settings.search.Update(msg)

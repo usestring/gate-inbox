@@ -1231,9 +1231,12 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if selected {
 		nameStyle = selectedNameStyle
 	}
-	head := pad + guides + m.railWorkFold(sess) + dot + " " + nameStyle.Render(m.displayName(sess))
-	// Where an extension's badge that asks to follow the name goes in.
+	name := m.displayName(sess)
+	head := pad + guides + m.railWorkFold(sess) + dot + " " + nameStyle.Render(name)
+	// Where an extension's badge that asks to follow the name goes in, and
+	// where the name starts, so a compact row can cut it in place.
 	nameEnd := len(head)
+	nameStart := nameEnd - len(nameStyle.Render(name))
 	if queued := m.queuedMessages[sess.ID]; queued > 0 {
 		head += " " + inboxBadge(queued)
 	}
@@ -1367,6 +1370,18 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 				meta = metaText(strings.TrimPrefix(trailing, " · "))
 			}
 		}
+		// A long name gives up its middle before the row gives up its state
+		// word: on a phone the word is what says waiting from working
+		// without colour, and the name keeps both ends, where ticket-style
+		// names differ. See compactrow.go.
+		if !fits(meta) && label != "" && m.phoneKeys() {
+			over := textfmt.Width(head) + 2 + textfmt.Width(meta) - (width - railGutter)
+			if cut, ok := middleCutName(name, textfmt.Width(name)-over); ok {
+				styled := nameStyle.Render(cut)
+				head = head[:nameStart] + styled + head[nameEnd:]
+				nameEnd = nameStart + len(styled)
+			}
+		}
 		if !fits(meta) {
 			meta = strings.TrimPrefix(marks+" ", " ") + metaText(strings.TrimPrefix(trailing, " · "))
 			glyphOnly = true
@@ -1450,7 +1465,9 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	if !m.stackedRows() {
 		summaryRoom -= textfmt.Width(meta) + 2
 	}
-	if !glyphOnly {
+	// A compact row's summary needs room to say something: a prompt cut to
+	// eight cells is noise beside the name.
+	if !glyphOnly && (!compact || !m.phoneKeys() || summaryRoom >= minCompactSummary) {
 		head += m.summaryTag(sess, summaryRoom, metaText)
 	}
 

@@ -1063,6 +1063,7 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 
 - The list takes the whole width.
 - The machine panel shrinks to one line, painted as a band with no rules around it, and the list starts on the screen's first row with no rule over it. At 48x25 that is two more sessions on screen.
+- A long session name is cut in the middle (`abc-100312-s…ple-board-12`) so its row keeps the state word (`waiting`, `dead`) and both ends of the name, where ticket-style names differ. A name is never cut below 14 cells; past that the row shows the age alone. A prompt or title is drawn after the name only when it has 20 cells to say something.
 - The session under the cursor is a band at every height, never a box drawn from thin edge blocks, which a phone font's line spacing breaks up.
 - The question card and the `reply` row sit right under the last session, not at the foot of the screen, so on a tall screen they stay next to the session they are about.
 - The key hints shrink to a row or two.

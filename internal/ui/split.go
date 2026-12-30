@@ -306,6 +306,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if model, cmd, handled := m.tapHint(click); handled {
 			return model, cmd
 		}
+		if cmd, handled := m.tapListMore(click); handled {
+			return m, cmd
+		}
 	}
 	// Pane gestures stay with the focused session until their release.
 	if m.mode == modeFocus {
@@ -323,6 +326,17 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		// The divider drag owns the frame while it is armed, down to its own
 		// legend tier: a notch mid-drag is a slip, not a scroll.
 		if m.split.resizeMode {
+			return m, nil
+		}
+		// The phone frame has no preview: a swipe there scrolls the list.
+		// See listwheel.go.
+		if m.listScrolls() {
+			switch wheel.Button {
+			case tea.MouseWheelUp:
+				return m, m.scrollList(-listWheelStep)
+			case tea.MouseWheelDown:
+				return m, m.scrollList(listWheelStep)
+			}
 			return m, nil
 		}
 		switch wheel.Button {

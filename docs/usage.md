@@ -1059,7 +1059,7 @@ In triage `→` on a finished session opens the next item; every other prompt-ed
 
 ### From a phone
 
-The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own, and so does any width once the device's layout is `mobile`:
+The board runs in a phone SSH client such as Termius or Blink. A terminal under sixty columns gets the phone frame on its own. So does any width, landscape included, on a device named as a phone (see **Name the device** below) or whose layout is `mobile`:
 
 - The list takes the whole width.
 - The machine panel shrinks to one line.
@@ -1067,7 +1067,7 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - Hints name only keys a phone can send. A phone's client speaks the legacy key encoding from an ASCII keyboard, which has no byte for `ctrl+.` or `ctrl+/` and no key for `§`, so an action bound only to keys like those drops out of the hints. The key map shows it as unbound, ready to bind for the phone alone.
 - The hand-over to the next session that needs you is also on `alt+>`, and triage on `alt+=`, so both have a key a phone sends. Inside a session the footer reads `ctrl+q back · alt+> next`; the rule over the pane names the scroll.
 - On the list, a session's footer leads with `↵ focus · ^n new · ^f find`, the three things a phone does most, and keeps `^h more` at the end. Priority is not on the phone's footer, because a tap on it would change the session with nothing to undo; it stays on `ctrl+p` and in quick actions.
-- When a resize moves the board to another frame (turning the phone, zooming, the keyboard coming up), the status bar names the frame it landed on and the size that decided it.
+- When a resize moves an unnamed device's board to another frame (turning the phone, zooming), the status bar names the frame it landed on and the size that decided it, as in `phone frame 48×25 · ^s layout`. In one panel the notice sits in the rule over the footer, so it covers no session. A device named as a phone keeps its frame at every size, so the keyboard going up and down announces nothing.
 
 **Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q back` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
@@ -1078,11 +1078,14 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - A tap on a hint in the dialog's foot presses its key. `y/↵` and `n/esc` press whichever key is under the tap, and `↑↓` presses the arrow under it.
 - In the phone frame each dialog has a `✕` in its top edge. A tap on it is `esc`, so every dialog has a way back without the extra-keys bar.
 - In a picker (quick actions, Settings, Move, the CLI names in the new-session box) a tap moves the cursor to the row, and a tap on the row already picked acts on it: it runs the action, starts the CLI or moves the session. In Settings, a second tap on a row steps its value forward, or back when the tap is on its `◂`; a row that opens a panel opens it.
+- In the new-session form a tap on a field focuses it, and a second tap on a field with a `◂ value ▸` steps the value, back on the `◂`. With the group field focused, a tap on a group in its list picks it. A text field is still filled from the keyboard.
 - A tap on `↑ more above…` or `↓ more below…` turns half a page.
 - A tap outside a dialog that only browses (the key map, Settings, quick actions, the pickers) closes it. Outside a form or a confirm it does nothing, so a stray tap does not throw away what you typed or decided. A confirm still never answers from a stray tap: only its own hints answer it.
 - A one-finger drag, which the client sends as wheel notches, steps a dialog the way `↑` and `↓` do.
 
 Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is the action's description, with its key after it in the short form (`^g`) only when it has one, so the actions with no key, which quick actions is the only way to reach, are no longer cut at twenty characters. Tap `… 67 more, type to narrow` to page down, or type to filter.
+
+**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.
 
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e.
 
@@ -1111,7 +1114,7 @@ A few dialogs are still answered in the session's own pane: a question with more
 GATE_INBOX_DEVICE=phone tmux attach -t gate
 ```
 
-The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. Set Settings → `layout` to `mobile` there, so pinch-zooming out does not switch the frame to two panels.
+The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. A device whose name contains `phone` (`phone`, `iphone`, `phone-2`) gets the phone frame on the `auto` layout at any width, so turning the phone sideways or pinch-zooming out keeps one panel and phone hints. Any other name can get the same by setting Settings → `layout` to `mobile`.
 
 **Set up the client:**
 

@@ -227,46 +227,61 @@ func (m *Model) viewForm() string {
 	m.form.prompt.input.SetHeight(textareaRows(m.form.prompt.input, m.formValueWidth()-2, formPromptMaxRows))
 
 	var b strings.Builder
+	// Each field's rows are tap targets that focus it; see tapFormRows.
+	fieldLines := map[int]int{}
+	put := func(field int, row string) {
+		line := strings.Count(b.String(), "\n")
+		for i := range strings.Count(row, "\n") {
+			fieldLines[line+i] = field
+		}
+		b.WriteString(row)
+	}
 	local := m.formLocal()
 	if m.formShowsHost() {
-		b.WriteString(formField("where", m.viewHostField(), m.form.focus == fieldHost))
+		put(fieldHost, formField("where", m.viewHostField(), m.form.focus == fieldHost))
 	}
-	b.WriteString(formField("tool", m.viewToolField(), m.form.focus == fieldTool))
+	put(fieldTool, formField("tool", m.viewToolField(), m.form.focus == fieldTool))
 	if local && m.formShowsProvider() {
-		b.WriteString(formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
+		put(fieldProvider, formField("provider", m.viewProviderField(), m.form.focus == fieldProvider))
 	}
-	b.WriteString(formField("model", m.viewModelField(), m.form.focus == fieldModel))
+	put(fieldModel, formField("model", m.viewModelField(), m.form.focus == fieldModel))
 	if local && m.formShowsEffort() {
-		b.WriteString(formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
+		put(fieldEffort, formField("effort", m.viewEffortField(), m.form.focus == fieldEffort))
 	}
 	// The permissions, group and directory are this machine's to answer. A
 	// worker applies its own, so the card does not offer them rather than
 	// offering choices it would have to drop on the way there.
 	if local {
-		b.WriteString(formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
-		b.WriteString(formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
+		put(fieldSkip, formField("perms", m.viewSkipToggle(m.form.skip, m.formSkipSupported()), m.form.focus == fieldSkip))
+		put(fieldChildrenSkip, formField("children", m.viewSkipToggle(m.form.childrenSkip, true), m.form.focus == fieldChildrenSkip))
 	}
-	b.WriteString(formField("name", m.form.name.View(), m.form.focus == fieldName))
+	put(fieldName, formField("name", m.form.name.View(), m.form.focus == fieldName))
 	// Chips are tokens inside the typed text, so they wrap and reflow with
 	// the words around them; painting happens on the rendered prompt.
-	b.WriteString(formField("prompt", m.form.prompt.renderChips(m.form.prompt.input.View()), m.form.focus == fieldPrompt))
+	put(fieldPrompt, formField("prompt", m.form.prompt.renderChips(m.form.prompt.input.View()), m.form.focus == fieldPrompt))
 	if m.form.focus == fieldPrompt {
 		if line := m.promptSuggestionLine(&m.form.prompt, m.formValueWidth()); line != "" {
 			b.WriteString(formField("suggest", line, false))
 		}
 	}
 	if !local {
+		m.tapFormRows(fieldLines)
 		return m.card("◆ New Session on "+m.form.host, strings.TrimRight(b.String(), "\n"), m.formRemoteHint())
 	}
-	b.WriteString(formField("group", groupBadge(displayGroup(m.form.groups[m.form.groupIndex].path)), m.form.focus == fieldGroup))
+	put(fieldGroup, formField("group", groupBadge(displayGroup(m.form.groups[m.form.groupIndex].path)), m.form.focus == fieldGroup))
 
 	// The picker trims its own trailing newline, so the break belongs here:
 	// without it the dir field lands on the end of the last group row.
 	if m.form.focus == fieldGroup {
-		b.WriteString("\n" + m.viewGroupPicker() + "\n")
+		b.WriteString("\n")
+		line := strings.Count(b.String(), "\n")
+		for i := range m.form.groups {
+			fieldLines[line+i] = formGroupRow + i
+		}
+		b.WriteString(m.viewGroupPicker() + "\n")
 	}
 
-	b.WriteString(formField("dir", m.form.dir.View(), m.form.focus == fieldDir))
+	put(fieldDir, formField("dir", m.form.dir.View(), m.form.focus == fieldDir))
 	if m.hasRecentWorktree() {
 		b.WriteString(formField("recent", m.viewRecentWorktree(), false))
 	}
@@ -277,7 +292,7 @@ func (m *Model) viewForm() string {
 	// picker: the value between the arrows that change it.
 	for i, e := range m.formExtras() {
 		value := subtleStyle.Render("\u25c2 ") + valueStyle.Render(e.value()) + subtleStyle.Render(" \u25b8")
-		b.WriteString(formField(e.field.Label, value, m.form.focus == fieldCount+i))
+		put(fieldCount+i, formField(e.field.Label, value, m.form.focus == fieldCount+i))
 	}
 
 	hint := [][2]string{{"tab/↑↓", "move"}, {"←→", "change"}, {"↵", "create"}, {"esc", "cancel"}}
@@ -307,6 +322,7 @@ func (m *Model) viewForm() string {
 	if m.hasRecentWorktree() {
 		hint = append([][2]string{{"F4", "use recent"}}, hint...)
 	}
+	m.tapFormRows(fieldLines)
 	return m.card("◆ New Session", strings.TrimRight(b.String(), "\n"), hint)
 }
 

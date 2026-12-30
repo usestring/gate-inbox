@@ -1765,7 +1765,14 @@ func (m *Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.confirm.onlyY {
 		return m.handleConfirmAnswer(msg, msg.String() == "y")
 	}
-	return m.handleConfirmAnswer(msg, m.isAction(keymap.ContextConfirm, keymap.Confirm, msg))
+	// A phone's Enter does not say yes to an answer that takes something
+	// away (see confirmphone.go); it leaves the dialog up, as an unbound key
+	// does.
+	confirmed := m.isAction(keymap.ContextConfirm, keymap.Confirm, msg)
+	if confirmed && msg.String() == "enter" && m.confirmSparesEnter() {
+		confirmed = false
+	}
+	return m.handleConfirmAnswer(msg, confirmed)
 }
 
 func (m *Model) handleConfirmAnswer(msg tea.KeyMsg, confirmed bool) (tea.Model, tea.Cmd) {

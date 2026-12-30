@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/store"
@@ -103,9 +105,8 @@ func (m *Model) loadDeviceLayout() tea.Cmd {
 	if m.mode == modeSettings {
 		m.settings.layout = layout
 	}
-	if layout == m.layout {
-		return nil
-	}
+	// The device changed, so the frame can have even when the stored layout
+	// did not: auto draws the phone frame for a device named as a phone.
 	m.layout = layout
 	m.lastFrame = ""
 	return m.resizeSessions()
@@ -137,11 +138,32 @@ func (m *Model) toggleRail() tea.Cmd {
 	return m.resizeSessions()
 }
 
+// phoneDevice reports whether the device attached now was named as a phone:
+// GATE_INBOX_DEVICE=phone, or any name with "phone" in it (iphone, phone-2).
+// The width cannot say so. A phone turned sideways is a hundred columns, and
+// one pinch-zoomed out is sixty to seventy-five, and both still have a
+// touchscreen and a keyboard that cannot send ctrl+/.
+func (m *Model) phoneDevice() bool {
+	name, ok := strings.CutPrefix(m.themeDevice, "device:")
+	return ok && strings.Contains(strings.ToLower(name), "phone")
+}
+
+// frameLayout is the layout the frame is drawn in: the stored one, except
+// that auto on a device named as a phone is mobile. The stored setting stays
+// auto, so the settings row still reads what the operator chose, and the same
+// board attached from the desk keeps measuring its terminal.
+func (m *Model) frameLayout() string {
+	if m.layout == layoutAuto && m.phoneDevice() {
+		return layoutMobile
+	}
+	return m.layout
+}
+
 // tight reports whether the frame is on a terminal too small for the full
 // chrome: one panel wide, or short enough that the legend and dock would
 // starve the list. The override settles it either way.
 func (m *Model) tight() bool {
-	switch m.layout {
+	switch m.frameLayout() {
 	case layoutDesktop:
 		return false
 	case layoutMobile:
@@ -154,7 +176,7 @@ func (m *Model) tight() bool {
 // are the scarce thing. Width alone does not make it so: a forty-column rail
 // on a tall terminal is a layout this manager is used at on purpose.
 func (m *Model) short() bool {
-	switch m.layout {
+	switch m.frameLayout() {
 	case layoutDesktop:
 		return false
 	case layoutMobile:
@@ -171,11 +193,12 @@ func (m *Model) stackedRows() bool {
 }
 
 // phoneKeys reports whether hints should name only keys a phone can send:
-// the mobile layout, or any layout but desktop on a terminal too narrow for
-// two panels, which is a phone held upright. Height is not the signal: a short desktop window
-// still has a full keyboard behind it.
+// the mobile layout (which a device named as a phone gets on auto, see
+// frameLayout), or any layout but desktop on a terminal too narrow for two
+// panels, which is a phone held upright. Height is not the signal: a short
+// desktop window still has a full keyboard behind it.
 func (m *Model) phoneKeys() bool {
-	switch m.layout {
+	switch m.frameLayout() {
 	case layoutMobile:
 		return true
 	case layoutDesktop:
@@ -224,7 +247,7 @@ func (m *Model) legendRows() int {
 	case m.layout == layoutDesktop:
 	case m.height < legendHiddenHeight:
 		rows = 0
-	case m.height < legendOneRowHeight || m.layout == layoutMobile:
+	case m.height < legendOneRowHeight || m.frameLayout() == layoutMobile:
 		rows = 1
 	}
 	if m.mode == modeFocus && rows < 1 {

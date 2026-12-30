@@ -72,7 +72,7 @@ func (m *Model) needsYouLine(width int) (contentLine, bool) {
 		chips = append(chips, subtleText(fmt.Sprintf("+%d", rest)))
 	}
 	left := strings.Join(chips, "  ")
-	right := accentStyle.Render("next ›")
+	right := accentStyle.Render("next →")
 	room := width - railGutter
 	if textfmt.Width(left)+textfmt.Width(" need you")+2+textfmt.Width(right) <= room {
 		left += subtleText(" need you")

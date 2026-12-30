@@ -30,7 +30,7 @@ func needsYouPhone(t *testing.T) *Model {
 func TestAPhoneListLeadsWithWhatNeedsYou(t *testing.T) {
 	m := needsYouPhone(t)
 	first := strings.Split(ansi.Strip(m.lastFrame), "\n")[0]
-	if !strings.Contains(first, "◆ 1") || !strings.Contains(first, "✕ 1") || !strings.Contains(first, "next ›") {
+	if !strings.Contains(first, "◆ 1") || !strings.Contains(first, "✕ 1") || !strings.Contains(first, "next →") {
 		t.Fatalf("the first row is not the needs-you strip: %q", first)
 	}
 }
@@ -43,14 +43,14 @@ func TestTappingTheStripWalksToTheNextThatNeedsYou(t *testing.T) {
 	m.rebuildRows()
 	m.selectSessionRow(t, "alpha")
 	m.lastFrame = m.frame()
-	tapText(t, m, "next ›")
+	tapText(t, m, "next →")
 	if got := focusedName(t, m); got != "bravo" {
 		t.Fatalf("the first tap went to %q, want bravo", got)
 	}
 	if m.mode != modeList {
 		t.Fatalf("the strip entered a session: mode %v", m.mode)
 	}
-	tapText(t, m, "next ›")
+	tapText(t, m, "next →")
 	if got := focusedName(t, m); got != "charlie" {
 		t.Fatalf("the second tap went to %q, want charlie behind its fold", got)
 	}
@@ -63,12 +63,12 @@ func TestTheNeedsYouStripOnlyWhenItHasSomethingToSay(t *testing.T) {
 		m.sessions[i].Status = status.Working
 	}
 	m.rebuildRows()
-	if strings.Contains(ansi.Strip(m.frame()), "next ›") {
+	if strings.Contains(ansi.Strip(m.frame()), "next →") {
 		t.Fatal("a strip with nothing to count")
 	}
 	m = needsYouPhone(t)
 	m.width, m.height = 200, 50
-	if strings.Contains(ansi.Strip(m.frame()), "next ›") {
+	if strings.Contains(ansi.Strip(m.frame()), "next →") {
 		t.Fatal("the desk drew the phone's strip")
 	}
 }

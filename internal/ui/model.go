@@ -2805,6 +2805,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// polled read below exists as well.
 		return m, tea.Batch(m.setVisible(true), m.ownPaneVisibleCmd())
 
+	case tea.ColorProfileMsg:
+		m.colourProfileCame(msg)
+		return m, nil
+
 	case tea.BlurMsg:
 		m.activityHover = ""
 		m.dismissLegendPeek()
@@ -4084,6 +4088,7 @@ func rowKey(entry treeRow) string {
 // left the cursor on, and a tree built for the session already under the
 // cursor cannot move it again.
 func (m *Model) rebuildRows() {
+	m.syncPhoneContrast()
 	m.reconcileCleared()
 	m.pruneMutes(m.sessions)
 	m.buildTree()

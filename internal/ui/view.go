@@ -68,6 +68,9 @@ const frameReuseWindow = 500 * time.Millisecond
 // at sixty frames a second, and because the reuse fast path exists to cost
 // almost nothing.
 func (m *Model) frame() string {
+	// The phone inks follow the frame, which a resize, a device or a layout
+	// change can each move; reading it here catches all three before paint.
+	m.syncPhoneContrast()
 	if !tracing.Enabled() {
 		out, _ := m.paint()
 		return out

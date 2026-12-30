@@ -554,6 +554,9 @@ func applyTheme(t Theme) {
 	if quietPalette {
 		t = quietened(t)
 	}
+	liftPhoneContrast(&t)
+	resetRenderCaches()
+	snapLowColourTones(&t)
 
 	colorBg = lipgloss.Color(t.Bg)
 	colorBackdrop = lipgloss.Color(backdropBase())
@@ -576,7 +579,6 @@ func applyTheme(t Theme) {
 	colorIdle = lipgloss.Color(t.Idle)
 	colorCard = lipgloss.Color(cardColor(t))
 
-	resetRenderCaches()
 	rebuildStyles()
 }
 

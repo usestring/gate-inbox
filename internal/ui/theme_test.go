@@ -3,7 +3,6 @@
 package ui
 
 import (
-	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,27 +10,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/termseq"
 )
-
-func relativeLuminance(hex string) float64 {
-	red, green, blue := hexRGB(hex)
-	channel := func(value int) float64 {
-		scaled := float64(value) / 255
-		if scaled <= 0.03928 {
-			return scaled / 12.92
-		}
-		return math.Pow((scaled+0.055)/1.055, 2.4)
-	}
-	return 0.2126*channel(red) + 0.7152*channel(green) + 0.0722*channel(blue)
-}
-
-func contrastRatio(a, b string) float64 {
-	lumA := relativeLuminance(a)
-	lumB := relativeLuminance(b)
-	if lumA < lumB {
-		lumA, lumB = lumB, lumA
-	}
-	return (lumA + 0.05) / (lumB + 0.05)
-}
 
 // lightThemeNames mirrors TestLightThemesPresent: the themes whose backdrop
 // is light, which the luminance split must classify exactly.

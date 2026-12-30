@@ -694,6 +694,9 @@ func (m *Model) viewFooter() string {
 	if m.mode == modeHeadPane {
 		return m.transientFooter(m.headPaneLegend())
 	}
+	if m.searching && m.mode == modeList {
+		return m.transientFooter(m.searchLegend())
+	}
 	// Focused, the keyboard belongs to the agent: the tier says so in its
 	// title, carries the few keys the manager keeps, and drops the app-wide
 	// tier, which would name keys the agent receives.

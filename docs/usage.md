@@ -1079,6 +1079,8 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 - A tap outside a dialog that only browses (the key map, Settings, quick actions, the pickers) closes it. Outside a form or a confirm it does nothing, so a stray tap does not throw away what you typed or decided. A confirm still never answers from a stray tap: only its own hints answer it.
 - A one-finger drag, which the client sends as wheel notches, steps a dialog the way `↑` and `↓` do.
 
+**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.
+
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e.
 
 - Tap a choice once to arm it; the row then reads `tap again`.

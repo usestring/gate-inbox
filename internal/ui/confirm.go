@@ -161,7 +161,7 @@ func (m *Model) viewConfirm() string {
 			hint = append(hint, [2]string{key, "tick"})
 		}
 	}
-	hint = append(hint, [2]string{m.keysCap(keymap.ContextConfirm, keymap.Confirm), answer})
+	hint = append(hint, [2]string{m.confirmYesCap(), answer})
 	if m.confirmSilenceable() {
 		if k := m.cap(keymap.ContextConfirm, keymap.ConfirmAlways); k != "" {
 			hint = append(hint, [2]string{k, "don't ask again"})
@@ -206,6 +206,7 @@ func (m *Model) viewConfirm() string {
 			hint = append([][2]string{{"k", keep}}, hint...)
 		}
 	}
+	hint = m.phoneConfirmHint(hint)
 	return m.cardSized(width, m.confirmTitle(), strings.TrimRight(body.String(), "\n"), hint)
 }
 

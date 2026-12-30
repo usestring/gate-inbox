@@ -1376,6 +1376,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 			glyphOnly = true
 		}
 	}
+	// An armed row says what its second tap does, where the eye already is.
+	if selected && m.rowArmed(sess.ID) {
+		meta = accentStyle.Render(rowTapCue)
+		glyphOnly = true
+	}
 	indent := metaIndent(pad, trail) + spaces(m.railFoldReserve())
 
 	// The badge is the folded reading of the rows underneath; once they are

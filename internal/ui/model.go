@@ -1020,6 +1020,9 @@ type Model struct {
 	// askDraft is the ask card's answers to a multi-select or several
 	// questions, held until Submit: see askcard.go.
 	askDraft askDraft
+	// rowArm is a session row tapped once on a phone and waiting for the
+	// tap that opens it: see rowtap.go.
+	rowArm rowArm
 	// replyArm is the phone reply bar's reply tapped once and waiting for
 	// the tap that sends it: see replybar.go.
 	replyArm         replyArm
@@ -3785,6 +3788,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == modeForm && m.form.worktrees != nil {
 			return m, m.form.worktrees.updateFilter(msg)
+		}
+		if m.mode == modeForm {
+			return m, m.pasteIntoForm(msg)
 		}
 		if m.mode == modeSettings && !m.settingsSubpanelOpen() {
 			var cmd tea.Cmd

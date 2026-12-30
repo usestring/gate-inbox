@@ -1075,16 +1075,20 @@ The board runs in a phone SSH client such as Termius or Blink. A terminal under 
 
 **Tap the hints.** Phone SSH clients forward a tap as a mouse click, and the board asks for clicks, so a tap on a hint in the footer, or on the one in the rule over a focused session, presses that key. Inside a session, a tap on `ctrl+q back` is the way out. `esc` is not: it goes to the agent, which uses it to interrupt. A tap never kills, archives, restarts, quits or switches accounts; those stay on their keys.
 
+**A kill takes `y`.** On a phone the way to a kill is Enter to run the action, then Enter to confirm it, which one double tap on the return key sends. So in the phone frame a dialog whose answer takes something away (kill, delete, restart, merge, close a pull request) does not take Enter as yes: Enter leaves it up, `y` answers, and its foot leads with `n/esc cancel`. A dialog that only brings something back (restore, revive) keeps Enter, and so does the desk.
+
 **Quitting takes two presses.** Inside a session `ctrl+q` goes back to the list, and on the list the same chord quits the board, so a doubled or late press used to leave a phone on a bare shell. In the phone frame the first `ctrl+q` on the list only arms: the status bar reads `ctrl+q again to quit the board · sessions keep running`. A second press within three seconds quits. A press that lands within 0.3 seconds of the first is taken as a bounce and ignored, and any other key ends the arm. `ctrl+c` still quits at once, and the desk still quits on one press.
 
 **Swipe the list.** In the phone frame a one-finger drag, which the client sends as wheel notches, scrolls the list three entries a notch. The cursor stays where it was until the list would carry it off screen, and then rides along at the edge, so the session the next key acts on is always the one drawn boxed. A tap on `↑ 7 more` or `↓ 7 more` turns half a page. On the desk, a notch over the list beside a preview still does nothing, so it cannot move the cursor out from under the keys.
+
+**Tap a session to open it.** In the phone frame the first tap on a session row selects it, and the row's state and age give way to `tap again to open`. A second tap on it within four seconds opens it the way `↵` does. A tap on the row the keys already selected arms it the same way, so a tap never opens a session you only meant to look at. On the desk one click still only selects.
 
 **Tap the dialogs too.** Every dialog the board floats (Settings, the key map, quick actions, the new-session box, Move, the confirms and the welcome screen) takes taps the way the list does:
 
 - A tap on a hint in the dialog's foot presses its key. `y/↵` and `n/esc` press whichever key is under the tap, and `↑↓` presses the arrow under it.
 - In the phone frame each dialog has a `✕` in its top edge. A tap on it is `esc`, so every dialog has a way back without the extra-keys bar.
 - In a picker (quick actions, Settings, Move, the CLI names in the new-session box) a tap moves the cursor to the row, and a tap on the row already picked acts on it: it runs the action, starts the CLI or moves the session. In Settings, a second tap on a row steps its value forward, or back when the tap is on its `◂`; a row that opens a panel opens it.
-- In the new-session form a tap on a field focuses it, and a second tap on a field with a `◂ value ▸` steps the value, back on the `◂`. With the group field focused, a tap on a group in its list picks it. A text field is still filled from the keyboard.
+- In the new-session form a tap on a field focuses it, and a second tap on a field with a `◂ value ▸` steps the value, back on the `◂`. With the group field focused, a tap on a group in its list picks it. A text field is still filled from the keyboard, or from a paste: a paste lands in the focused field, the prompt keeps its lines, and the name, model and directory take them joined by a space, with a trailing newline dropped.
 - A tap on `↑ more above…` or `↓ more below…` turns half a page.
 - A tap outside a dialog that only browses (the key map, Settings, quick actions, the pickers) closes it. Outside a form or a confirm it does nothing, so a stray tap does not throw away what you typed or decided. A confirm still never answers from a stray tap: only its own hints answer it.
 - A one-finger drag, which the client sends as wheel notches, steps a dialog the way `↑` and `↓` do.
@@ -1098,7 +1102,7 @@ Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is 
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e. A word the session's pane folded at its edge reads whole on the card (`the PR`, not `th e PR`).
 
 - Tap a choice once to arm it; the row then reads `tap again`.
-- Tap it a second time within four seconds to answer.
+- Tap it a second time within four seconds to answer. A second tap within a quarter second of the first is taken as a double tap or a bounce and ignored, and the choice stays armed; the `reply` row works the same way.
 - `ctrl+z` followed by the letter answers it from the keyboard.
 
 A multi-select, or a dialog asking several questions, is filled in on the card and sent in one go. Nothing reaches the session until you submit:

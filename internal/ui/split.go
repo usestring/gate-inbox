@@ -506,6 +506,9 @@ func (m *Model) clickBoard(click tea.MouseClickMsg) (tea.Cmd, bool) {
 					}
 					m.searching = false
 					m.reviewsTab = false
+					if m.rowTapOpens() {
+						return m.tapSessionRow(i, id), true
+					}
 					return tea.Batch(leave, m.settleCursor(i)), true
 				}
 			}

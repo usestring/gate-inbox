@@ -153,7 +153,7 @@ func (m *Model) phoneDevice() bool {
 // auto, so the settings row still reads what the operator chose, and the same
 // board attached from the desk keeps measuring its terminal.
 func (m *Model) frameLayout() string {
-	if m.layout == layoutAuto && m.phoneDevice() {
+	if normalizeLayout(m.layout) == layoutAuto && m.phoneDevice() {
 		return layoutMobile
 	}
 	return m.layout

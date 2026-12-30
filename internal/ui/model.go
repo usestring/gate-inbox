@@ -2805,6 +2805,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// polled read below exists as well.
 		return m, tea.Batch(m.setVisible(true), m.ownPaneVisibleCmd())
 
+	case tea.ColorProfileMsg:
+		m.colourProfileCame(msg)
+		return m, nil
+
 	case tea.BlurMsg:
 		m.activityHover = ""
 		m.dismissLegendPeek()

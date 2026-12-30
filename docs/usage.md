@@ -1115,6 +1115,8 @@ GATE_INBOX_DEVICE=phone tmux attach -t gate
 
 The board reads the name from the tmux client attached now, so the same board keeps your desk's layout at the desk and the phone's on the phone. A device whose name contains `phone` (`phone`, `iphone`, `phone-2`) gets the phone frame on the `auto` layout at any width, so turning the phone sideways or pinch-zooming out keeps one panel and phone hints. Any other name can get the same by setting Settings → `layout` to `mobile`.
 
+**Colour on a phone.** A phone SSH client is usually a 256-colour terminal: Termius sends no `COLORTERM`, and a tmux attach from it reports 256 colours. There the board picks the rail, section and selection tones from the 256-colour palette by how close they look, and keeps them apart, so the selected row stays visible in every theme and none turns navy. In the phone frame the quiet text (the idle state, subtle labels) is lifted to at least 4.5:1 against the background, and the state colours to 3:1, mixed toward the theme's text colour so each keeps its hue. The phone frame also draws no half-block or quadrant edges, which depend on the font filling the cell.
+
 **Set up the client:**
 
 - Put `ctrl`, `esc`, `tab`, the arrows and `alt` on the keyboard's extra-keys bar. Snippets are on `alt` chords (`alt+y` sends `yes`).

@@ -1091,7 +1091,7 @@ Below sixty columns every dialog takes the screen's full width with a one-column
 
 Quick actions (`ctrl+k` or `:`) are laid out for the phone's width. Each row is the action's description, with its key after it in the short form (`^g`) only when it has one, so the actions with no key, which quick actions is the only way to reach, are no longer cut at twenty characters. Tap `… 67 more, type to narrow` to page down, or type to filter.
 
-**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field keeps the filter.
+**Search from a phone.** While the search field is open, the footer shows the field's own keys: `↵ done`, `esc close` and, with text typed, `^u clear`. Tap one to press it. Closing the field with `esc` keeps the filter, and the status bar says `filter kept · esc again clears it`: a second `esc` on the list clears it and brings every session back. The desk keeps the filter on a second `esc`.
 
 **Answer from the list.** When the session under the cursor is waiting on a question, the list shows it under the sessions with its choices lettered a to e. A word the session's pane folded at its edge reads whole on the card (`the PR`, not `th e PR`).
 

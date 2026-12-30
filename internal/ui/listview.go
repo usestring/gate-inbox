@@ -1613,7 +1613,7 @@ func stackedRow(head, meta string, width int, bg string) string {
 
 func (m *Model) renderGroupEntry(entry treeRow, selected bool, width int, pad, guides, trail, bg string) string {
 	marker := "▾"
-	if m.collapsed[entry.group] {
+	if m.groupFolded(entry.group) {
 		marker = "▸"
 	}
 	nameStyle := groupNameStyle

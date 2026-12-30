@@ -1098,6 +1098,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// ended is every session this pass found newly dead, whose queue is
 	// resolved once the write that says so has landed.
 	var ended []string
+	// rested is every child this pass saw stop whose parent no rest notice
+	// will reach; see childrestwake.go.
+	var rested []store.Session
 	flushRowState := func() error {
 		if len(rowState) == 0 {
 			return nil
@@ -1401,6 +1404,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 			}
 			rowState = append(rowState, state)
 			moved = append(moved, transition{id: sess.ID, from: sess.Status, to: newStatus})
+			if p.restWakesParent(sess, newStatus) {
+				rested = append(rested, sess)
+			}
 			// A snoozed session that stops on a dialog or errors needs the
 			// operator in a way it did not when they set it aside, so the
 			// snooze ends with the move. One that was already there when
@@ -1436,6 +1442,12 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// Everything the loop queued and did not have to flush early, in one
 	// transaction.
 	step := time.Now()
+	wakes, woken, err := p.unrelayedParentWakes(sessions, rested)
+	if err != nil {
+		return errMsg{err}
+	}
+	rowState = append(rowState, wakes...)
+	moved = append(moved, woken...)
 	if err := flushRowState(); err != nil {
 		return errMsg{err}
 	}

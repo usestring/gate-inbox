@@ -83,24 +83,6 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 	if !atRest {
 		return nil
 	}
-	// A pinned status is an extension's word, not a turn ending. The cache
-	// warden pins a resting child while its keep-warm turn runs, from a
-	// status read up to a tick earlier; when that differs from the row, the
-	// pin itself was a transition, and on 2026-10-12 it woke the parent on
-	// 32 of 38 keep-warms sent to children. A death still relays: a pin
-	// holds only while the agent runs.
-	if _, pinned := p.pinnedStatus(sess.ID); pinned && newStatus != status.Dead {
-		return nil
-	}
-	// Nor is a turn the board asked a child to end. A child whose sandbox
-	// stayed stale stops so the board can restart it, and the restart follows
-	// within a sweep and tells it to carry on. On 2026-10-19 a parent read
-	// "has finished its turn", then read the child four seconds later as
-	// working on the restart's prompt. Its rest comes when the restarted turn
-	// ends; a restart that fails leaves the row dead, which relays.
-	if newStatus == status.Finished && p.hooks != nil && sessioncmd.AwaitingStaleRestart(p.hooks.StatusFile(sess.ID)) {
-		return nil
-	}
 	// Background is a turn ending only when a turn was running. A resting
 	// child's row also moves between finished and background with no turn
 	// at all, as its shell's output starts and stops, and each move would
@@ -109,13 +91,7 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 	if newStatus == status.Background && sess.Status != status.Working {
 		return nil
 	}
-	// Nor is a death somebody chose. An archive, kill, park or hibernate
-	// records its end before it ends the pane, and whoever did it already
-	// knows; the notice is for a child that crashed or exited on its own. In
-	// the week to 2026-12-02, 25 of 40 such notices came 1 to 166 seconds
-	// after the parent's own archive or a hibernate, and 19 of those woke the
-	// parent for a turn that re-read a median 166k cached tokens.
-	if newStatus == status.Dead && p.endedOnPurpose(sess) {
+	if p.notItsOwnRest(sess, newStatus) {
 		return nil
 	}
 	rest := p.childRestNotice(sess, newStatus, childRestMessage(sess, ending))
@@ -123,6 +99,42 @@ func (p *poller) childRest(sess store.Session, newStatus string) *store.ChildRes
 		rest.Body += turnLinks(childLastTurn(sess))
 	}
 	return rest
+}
+
+// notItsOwnRest reports whether sess moving to newStatus is a stop somebody
+// else made rather than the child coming to rest on its own: a pin, a turn
+// the board asked it to end, or a close somebody chose. Neither a rest notice
+// nor an unrelayed parent's return to the queue (see childrestwake.go) is
+// owed for one. sess is the row before the transition.
+func (p *poller) notItsOwnRest(sess store.Session, newStatus string) bool {
+	// A pinned status is an extension's word, not a turn ending. The cache
+	// warden pins a resting child while its keep-warm turn runs, from a
+	// status read up to a tick earlier; when that differs from the row, the
+	// pin itself was a transition, and on 2026-10-12 it woke the parent on
+	// 32 of 38 keep-warms sent to children. A death still relays: a pin
+	// holds only while the agent runs.
+	if _, pinned := p.pinnedStatus(sess.ID); pinned && newStatus != status.Dead {
+		return true
+	}
+	// Nor is a turn the board asked a child to end. A child whose sandbox
+	// stayed stale stops so the board can restart it, and the restart follows
+	// within a sweep and tells it to carry on. On 2026-10-19 a parent read
+	// "has finished its turn", then read the child four seconds later as
+	// working on the restart's prompt. Its rest comes when the restarted turn
+	// ends; a restart that fails leaves the row dead, which relays.
+	if newStatus == status.Finished && p.hooks != nil && sessioncmd.AwaitingStaleRestart(p.hooks.StatusFile(sess.ID)) {
+		return true
+	}
+	// Nor is a death somebody chose. An archive, kill, park or hibernate
+	// records its end before it ends the pane, and whoever did it already
+	// knows; the notice is for a child that crashed or exited on its own. In
+	// the week to 2026-12-02, 25 of 40 such notices came 1 to 166 seconds
+	// after the parent's own archive or a hibernate, and 19 of those woke the
+	// parent for a turn that re-read a median 166k cached tokens.
+	if newStatus == status.Dead && p.endedOnPurpose(sess) {
+		return true
+	}
+	return false
 }
 
 // maxTurnLinks bounds the links a rest notice carries: a turn that lists a
@@ -174,17 +186,22 @@ func (p *poller) endedOnPurpose(sess store.Session) bool {
 // childRestNotice addresses a rest to the child's tracker. Shells and silent
 // roles do not report rests.
 func (p *poller) childRestNotice(sess store.Session, newStatus, body string) *store.ChildRest {
-	spawner := store.TrackerOf(sess)
-	if !p.delivery.RelaysChildRests() || spawner == "" || sess.Archived ||
-		sessionhooks.Role(sess.Role).Silent || p.shellTools[sess.Tool] {
+	if !p.delivery.RelaysChildRests() || !p.reportsRests(sess) {
 		return nil
 	}
 	return &store.ChildRest{
-		ParentID:  spawner,
+		ParentID:  store.TrackerOf(sess),
 		ChildName: sess.Name,
 		Body:      body,
 		Quiet:     newStatus == status.Background && p.quietBackground,
 	}
+}
+
+// reportsRests reports whether sess is a child whose rests its parent hears
+// of: tracked, live on the board, and neither a shell nor a silent role.
+func (p *poller) reportsRests(sess store.Session) bool {
+	return store.TrackerOf(sess) != "" && !sess.Archived &&
+		!sessionhooks.Role(sess.Role).Silent && !p.shellTools[sess.Tool]
 }
 
 // childRestMessage is what the parent reads: which child, how it came to

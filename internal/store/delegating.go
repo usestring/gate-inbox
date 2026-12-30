@@ -91,6 +91,13 @@ var activeChildStates = map[string]bool{
 	status.Background: true,
 }
 
+// OwesResult reports whether a child in state still owes its parent a
+// result: what holds a parent delegating.
+func OwesResult(state string) bool { return activeChildStates[state] }
+
+// Delegates reports whether a parent resting in state can read delegating.
+func Delegates(state string) bool { return delegatingFrom[state] }
+
 // ApplyDelegation sets Status to delegating on every row at rest with work
 // still owed to it: a child it tracks that is still going, or a child's rest
 // notice not yet typed into it. pending is PendingChildReports. shell says

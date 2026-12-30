@@ -25,6 +25,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/usestring/gate-inbox/internal/claudetrust"
 )
 
 // Servers are mcpServers entries by name, each in the shape Claude Code
@@ -48,16 +50,21 @@ type projectEntry struct {
 // Read returns the servers a Claude Code session in dir would connect to,
 // for the user whose home is home, less those named in skip. Values in each
 // entry have ${VAR} and ${VAR:-default} expanded from lookup, as Claude Code
-// expands them. A missing file is no servers, not an error.
+// expands them. A missing file is no servers, not an error. CLAUDE_CONFIG_DIR,
+// read through lookup, moves the user's files as it does for Claude Code.
 func Read(home, dir string, skip []string, lookup func(string) (string, bool)) (Servers, error) {
+	claudeHome, statePath := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+	if moved, ok := lookup("CLAUDE_CONFIG_DIR"); ok && strings.TrimSpace(moved) != "" {
+		claudeHome, statePath = moved, filepath.Join(moved, ".claude.json")
+	}
 	var user claudeJSON
-	if err := readJSON(filepath.Join(home, ".claude.json"), &user); err != nil {
+	if err := readJSON(statePath, &user); err != nil {
 		return nil, err
 	}
 	dir = filepath.Clean(dir)
 	local := user.Projects[ProjectKey(dir)]
 	enableAll := local.EnableAllProjectMCPServers
-	for _, file := range settingsFiles(home, dir) {
+	for _, file := range settingsFiles(claudeHome, dir) {
 		var s struct {
 			EnableAll *bool    `json:"enableAllProjectMcpServers"`
 			Enabled   []string `json:"enabledMcpjsonServers"`
@@ -85,6 +92,12 @@ func Read(home, dir string, skip []string, lookup func(string) (string, bool)) (
 	}
 	for name, entry := range user.MCPServers {
 		add(name, entry)
+	}
+	// A repository's .mcp.json runs commands of the repository's choosing,
+	// so Claude Code starts none of its servers before the folder is
+	// trusted, whatever approved them.
+	if !claudetrust.Folder(statePath, dir) {
+		return out, nil
 	}
 	// The nearest .mcp.json wins over one further up.
 	for d := dir; ; d = filepath.Dir(d) {
@@ -161,9 +174,9 @@ func mainWorktree(root, dotGit string) string {
 
 // settingsFiles are the Claude Code settings files that can approve or
 // refuse a project's .mcp.json servers for a session in dir.
-func settingsFiles(home, dir string) []string {
+func settingsFiles(claudeHome, dir string) []string {
 	return []string{
-		filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(claudeHome, "settings.json"),
 		filepath.Join(dir, ".claude", "settings.json"),
 		filepath.Join(dir, ".claude", "settings.local.json"),
 	}

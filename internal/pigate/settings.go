@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+
+	"github.com/usestring/gate-inbox/internal/claudetrust"
 )
 
 // Source is one Claude Code settings file a pi session's calls are judged by.
@@ -19,6 +21,9 @@ type Source struct {
 	// repository's own files, which decide whose sandbox.excludedCommands
 	// count (Load).
 	Managed, Project bool
+	// Untrusted marks a repository's own file in a folder Claude Code does
+	// not trust yet: only its deny and ask rules count (Load).
+	Untrusted bool
 }
 
 // Rules is one source's permission lists, and the commands its
@@ -40,7 +45,8 @@ func managedDir() string {
 // Sources is every settings file Claude Code would read for a session in
 // cwd, as the operator decided pi inherits them: the machine's managed
 // settings (the file and its drop-in directory), the user's, and the
-// project's shared and local files. Order does not decide anything, since
+// project's shared and local files, the project's marked Untrusted until
+// Claude Code trusts cwd. Order does not decide anything, since
 // deny beats ask beats allow whichever file holds them.
 func Sources(claudeHome, home, cwd string) []Source {
 	var out []Source
@@ -56,12 +62,27 @@ func Sources(claudeHome, home, cwd string) []Source {
 		out = append(out, Source{Label: "user settings", Path: filepath.Join(claudeHome, "settings.json"), Base: home})
 	}
 	if cwd != "" && filepath.IsAbs(cwd) {
+		shared := filepath.Join(cwd, ".claude", "settings.json")
+		local := filepath.Join(cwd, ".claude", "settings.local.json")
+		// The trust record is read only when there is a file it could
+		// hold back: it runs git and parses a file that can run to
+		// megabytes, on every call. With no file, untrusted costs nothing,
+		// and one written after the check still counts as untrusted.
+		untrusted := true
+		if exists(shared) || exists(local) {
+			untrusted = !claudetrust.Folder(claudetrust.StatePath(claudeHome, home), cwd)
+		}
 		out = append(out,
-			Source{Label: "project settings", Path: filepath.Join(cwd, ".claude", "settings.json"), Base: cwd, Project: true},
-			Source{Label: "local project settings", Path: filepath.Join(cwd, ".claude", "settings.local.json"), Base: cwd, Project: true},
+			Source{Label: "project settings", Path: shared, Base: cwd, Project: true, Untrusted: untrusted},
+			Source{Label: "local project settings", Path: local, Base: cwd, Project: true, Untrusted: untrusted},
 		)
 	}
 	return out
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // Load reads each source's permission lists and sandbox.excludedCommands. A
@@ -102,6 +123,11 @@ func Load(sources []Source) []Rules {
 			strict = true
 		}
 		p := doc.Permissions
+		// A folder Claude Code has not trusted may tighten the gate, never
+		// loosen it.
+		if s.Untrusted {
+			p.Allow, box.Sandbox.ExcludedCommands = nil, nil
+		}
 		if len(p.Allow)+len(p.Deny)+len(p.Ask)+len(box.Sandbox.ExcludedCommands) == 0 {
 			continue
 		}

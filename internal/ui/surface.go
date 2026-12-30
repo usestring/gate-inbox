@@ -481,6 +481,9 @@ type contentLine struct {
 	// replies are the phone reply bar's tap targets on this row: see
 	// replybar.go. A pointer keeps the line comparable.
 	replies *[]replySpan
+	// press is the list action a tap on this row runs: a filter badge's way
+	// out, or the empty list's hint. See railtap.go.
+	press keymap.Action
 	// needsYou marks the phone list's needs-you strip, which a tap walks:
 	// see needsyou.go.
 	needsYou bool

@@ -40,7 +40,7 @@ func inheritedLiveDirs() []string {
 		dirs = append(dirs, socketDirIn(tmpdir))
 	}
 	if path, _, _ := strings.Cut(os.Getenv("TMUX"), ","); path != "" {
-		if private == "" || !within(path, socketDirIn(private)) {
+		if private == "" || !Within(path, socketDirIn(private)) {
 			dirs = append(dirs, filepath.Dir(path))
 		}
 	}
@@ -158,14 +158,15 @@ func Err(args []string) error {
 
 func live(path string) bool {
 	for _, dir := range liveDirs {
-		if within(path, dir) {
+		if Within(path, dir) {
 			return true
 		}
 	}
 	return false
 }
 
-func within(path, dir string) bool {
+// Within reports whether path is dir or inside it, symlinks resolved in both.
+func Within(path, dir string) bool {
 	path, dir = canonical(path), canonical(dir)
 	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
 }

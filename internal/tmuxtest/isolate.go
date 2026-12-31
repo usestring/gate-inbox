@@ -281,7 +281,7 @@ func CheckArgs(t testing.TB, args ...string) {
 	if err := tmuxguard.Check(args); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(tmuxguard.Resolve(args), privateDir+string(filepath.Separator)) {
+	if !tmuxguard.Within(tmuxguard.Resolve(args), privateDir) {
 		t.Fatalf("tmuxtest: tmux %s resolves to %s, outside this run's private TMUX_TMPDIR %s",
 			strings.Join(args, " "), tmuxguard.Resolve(args), privateDir)
 	}

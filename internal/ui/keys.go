@@ -248,6 +248,12 @@ func (m *Model) handleScreenKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// should mean on a pull request. Written as actions rather than as keys,
 	// so a rebound key is still refused, or still allowed, for the reason it
 	// always was.
+	if !bound && m.onMoreRow() && msg.Key().Code == tea.KeySpace && msg.Key().Mod == 0 {
+		// The "N more" row also opens on space, the key a fold answers in
+		// most lists, but only while space means nothing else on the list:
+		// it is no binding, so it can never shadow one.
+		return m, m.toggleShowAllWork()
+	}
 	if model, cmd, answered := m.artifactRowAction(action, bound); answered {
 		return model, cmd
 	}
@@ -539,6 +545,13 @@ func (m *Model) runListAction(action keymap.Action, msg tea.KeyPressMsg) (tea.Mo
 		m.openHelp()
 	}
 	return m, nil
+}
+
+// onMoreRow reports whether the cursor is on the row that stands for the
+// work the rail's cap took off.
+func (m *Model) onMoreRow() bool {
+	entry, ok := m.cursorRow()
+	return ok && entry.isArtifact() && entry.art.more > 0
 }
 
 // artifactRowAction answers an action pressed while the cursor is on a pull

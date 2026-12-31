@@ -67,7 +67,7 @@ func TestTheRailCapsASessionsWorkAndCountsTheRest(t *testing.T) {
 		t.Errorf("the last row does not count the rest: %+v", last)
 	}
 	line := ansi.Strip(m.renderTreeRow(treeRow{sess: m.sessions[0], depth: 1, art: &last}, false, 80, 0, panelHex()))
-	if !strings.Contains(line, "… 8 more") || !strings.Contains(line, "↵ shows all") {
+	if !strings.Contains(line, "… 8 more") || !strings.Contains(line, "↵ ← space show all") {
 		t.Errorf("the more row does not read as one: %q", line)
 	}
 
@@ -129,5 +129,55 @@ func TestEnterOnTheMoreRowShowsTheRowsItCounted(t *testing.T) {
 	// hung off.
 	if entry, ok := m.cursorRow(); !ok || !entry.isSession() || entry.sess.ID != "s1" {
 		t.Fatalf("the cursor was left on a row the lift removed: %+v", entry)
+	}
+}
+
+// Every key the row's text names opens it: ↵, the step-in arrow for the
+// rail's side (← with the rail on the right) and space, which the list
+// leaves unbound. None of them needs a key of its own bound first.
+func TestEveryKeyTheMoreRowNamesOpensIt(t *testing.T) {
+	keys := map[string]tea.KeyPressMsg{
+		"enter":   namedKey(tea.KeyEnter),
+		"step in": namedKey(tea.KeyLeft),
+		"space":   {Code: tea.KeySpace, Text: " "},
+	}
+	for name, msg := range keys {
+		t.Run(name, func(t *testing.T) {
+			m := wideWorkModel(t, 12)
+			for i, row := range m.rows {
+				if row.isArtifact() && row.art.more > 0 {
+					m.cursor = i
+				}
+			}
+			m.handleKey(msg)
+			if m.mode != modeList {
+				t.Fatalf("%s on the more row left mode %v (error %q)", name, m.mode, m.errBar.text)
+			}
+			if rows := railArtifacts(m); len(rows) != 12 {
+				t.Fatalf("%s on the more row left %d rows, want all twelve (error %q)", name, len(rows), m.errBar.text)
+			}
+		})
+	}
+}
+
+// The row says how to open it in whatever room it has: every key when they
+// fit, the first key alone on a narrow rail, and the count always whole.
+func TestTheMoreRowSaysHowToOpenItAtEveryWidth(t *testing.T) {
+	m := wideWorkModel(t, 12)
+	rows := railArtifacts(m)
+	last := rows[len(rows)-1]
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{80, "↵ ← space show all"},
+		{26, "↵ shows all"},
+		{16, "↵"},
+	} {
+		line := ansi.Strip(m.renderTreeRow(treeRow{sess: m.sessions[0], depth: 1, art: &last}, false, tc.width, 0, panelHex()))
+		if !strings.Contains(line, "8 more") || !strings.Contains(line, tc.want) ||
+			(tc.want == "↵" && strings.Contains(line, "show")) {
+			t.Errorf("at width %d the more row reads %q, want the count and %q", tc.width, line, tc.want)
+		}
 	}
 }

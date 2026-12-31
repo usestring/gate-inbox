@@ -70,8 +70,52 @@ func TestTakeListsTheNewestProcessesFirst(t *testing.T) {
 	if fields := strings.Fields(lines[at]); len(fields) < 11 || fields[1] != strconv.Itoa(older) || fields[len(fields)-2] != "sleep" {
 		t.Fatalf("line = %q, want pid, ppid %d, pgid, user, elapsed, start and the command", lines[at], older)
 	}
-	if strings.Contains(snapshot, "ps -A -ww") {
-		t.Fatalf("the snapshot lists its own pipeline:\n%s", snapshot)
+	if line := ownPipelineLine(lines, older); line != "" {
+		t.Fatalf("the snapshot lists its own pipeline (%q):\n%s", line, snapshot)
+	}
+}
+
+// ownPipelineLine is the first line of the snapshot pipeline taker started,
+// or "". The process table is the whole machine's, and another package's
+// test can be taking a snapshot at the same moment, so a pipeline counts as
+// this one's unless the shell leading its group is listed under another
+// parent.
+func ownPipelineLine(lines []string, taker int) string {
+	parentOf := map[string]string{}
+	for _, line := range lines {
+		if fields := strings.Fields(line); len(fields) > 2 {
+			parentOf[fields[0]] = fields[1]
+		}
+	}
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !strings.Contains(line, "ps -A -ww") {
+			continue
+		}
+		if parent, ok := parentOf[fields[2]]; !ok || parent == strconv.Itoa(taker) {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestOwnPipelineLineSkipsAnotherProcesssSnapshot(t *testing.T) {
+	const start = " me 00:00 Wed Dec 30 20:31:13 2026 "
+	shell := func(ppid string) string { return "130 " + ppid + " 130" + start + "/bin/sh -c ps -A -ww | awk" }
+	ps := "133 130 130" + start + "ps -A -ww -o pid="
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"its own shell", []string{shell("10"), ps}, shell("10")},
+		{"its own ps with the shell left out", []string{ps}, ps},
+		{"another process's", []string{shell("1"), ps}, ""},
+		{"none", []string{"10 1 10" + start + "sleep 30"}, ""},
+	} {
+		if got := ownPipelineLine(tc.lines, 10); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

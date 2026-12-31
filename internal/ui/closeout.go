@@ -6,17 +6,22 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/usestring/gate-inbox/internal/classifier"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/search"
+	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// The close-out check sorts a finished session into three tiers by whether it
+// The close-out check sorts a finished session into four tiers by whether it
 // waits on the user. One that waits on nobody and reads finished looks
 // complete; one that waits on nobody but may not be finished is told to finish
-// what it can or hand it off; one that waits on the user is left alone.
+// what it can or hand it off; one that waits on the user is checked in on
+// once it has sat idle for closeoutAskDelay; one the API cut short, or one
+// resting after a Gate Inbox prompt, is left alone.
 //
 // Gate Inbox never closes a session itself. Measured on the operator's own
 // rests, the complete tier still caught about one in a hundred sessions the
@@ -37,17 +42,50 @@ const (
 	closeoutCompleteFinished  = 0.20
 	closeoutNudgeNeedsUser    = 0.30
 
+	// closeoutAskDelay is how long a rest that waits on the user sits idle
+	// before the check-in goes. It is short because the aim is fewer turns
+	// the operator has to type: a check-in that lands first replaces a
+	// hand-typed nudge, and one that lands before a reply the operator would
+	// have sent anyway costs them nothing, while every minute of wait lets
+	// more of their quick nudges go first. Opening or typing in the session
+	// still cancels it.
+	closeoutAskDelay = 30 * time.Second
+
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
+	// closeoutStepNeedsUser is the step both prompts share for a session
+	// that still needs the user. A session told only to keep working or end
+	// itself tends to close, or restate its need in prose, with the user's
+	// part still unanswered; this keeps the question in front of them.
+	closeoutStepNeedsUser = "If something still needs the user, assume they have not read your last message. " +
+		"Where a choice is reversible and in scope, take your recommended option and tell them. " +
+		"For anything else, including every approval you are required to get, ask with your question tool: " +
+		"what the user is deciding, why now, the options and your recommendation, in a few short lines that make sense on their own, " +
+		"one question per real decision. Do not end this session while such a question is unanswered. " +
+		"This message is automatic and approves nothing."
 	// closeoutPrompt tells the agent to keep working, including on other
 	// valuable work it found along the way, until only an external dependency
-	// is left, then to end the session itself with the nuke skill.
+	// or a question for the user is left, then to end the session itself with
+	// the nuke skill if nothing needs the user.
 	closeoutPrompt = closeoutPromptPrefix + "Follow these priorities in order.\n\n" +
 		"1. Do the outstanding work from this session. Keep going while you can take any step toward the original objective. " +
 		"If you found other work that would be valuable to complete while working through this session and then pick that up as well " +
 		"either within the current session or as a new one. Use your judgment.\n" +
-		"2. The only reason to stop is an external dependency: waiting for time to pass, or for an action by someone " +
-		"other than the person who started this session.\n" +
-		"3. If no work is left, or all that is left waits on that external dependency, end this session with the nuke skill."
+		"2. Apart from a question only the user can answer (step 3), the only reason to stop is an external dependency: " +
+		"waiting for time to pass, or for an action by someone other than the person who started this session.\n" +
+		"3. " + closeoutStepNeedsUser + "\n" +
+		"4. If nothing needs the user and no work is left, or all that is left waits on that external dependency, " +
+		"end this session with the nuke skill."
+
+	closeoutAskPrefix = "[Gate Inbox check-in] "
+	// closeoutAskPrompt goes to a rest that waits on the user and has sat
+	// idle: the agent does what it can without them and leaves one short
+	// standalone question for the rest.
+	closeoutAskPrompt = closeoutAskPrefix + "You stopped to wait on the user, who has not replied. Follow these priorities in order.\n\n" +
+		"1. Do every step that does not need the user, including preparing or checking the item you are waiting on.\n" +
+		"2. " + closeoutStepNeedsUser + "\n" +
+		"3. If nothing needs the user after all, keep working until only an external dependency is left " +
+		"(time passing, or an action by someone other than the person who started this session), " +
+		"then end this session with the nuke skill."
 )
 
 // closeoutAPIError matches a turn the API cut short. Such a rest reads as a
@@ -60,6 +98,7 @@ const (
 	closeoutLeave closeoutTier = iota
 	closeoutNudge
 	closeoutComplete
+	closeoutAsk
 )
 
 func (t closeoutTier) String() string {
@@ -68,6 +107,8 @@ func (t closeoutTier) String() string {
 		return "nudge"
 	case closeoutComplete:
 		return "complete"
+	case closeoutAsk:
+		return "ask"
 	}
 	return "leave"
 }
@@ -98,10 +139,12 @@ func askCloseout(ctx context.Context, provider classifier.Provider, client *http
 	}, ok
 }
 
-// closeoutTier places one rest. A report the agent filed that it waits or is
-// blocked, a turn an API error ended, and a rest that answers the close-out
-// prompt itself are left alone whatever the scores say: the first two are not
-// finishes, and nudging the third again would loop.
+// closeoutTier places one rest. A turn an API error ended is left alone
+// whatever the scores say, since it is not a finish. A rest that answers a
+// Gate Inbox prompt is not prompted again, since that would loop. A report
+// the agent filed that it waits or is blocked rules out the nudge and the
+// complete tier; it gets the check-in only when it reads as waiting on the
+// user, since waiting on CI, a child or a timer is a rest to leave alone.
 func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	messages := input.Messages
 	if len(messages) == 0 {
@@ -110,29 +153,37 @@ func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	if closeoutAPIError.MatchString(strings.TrimSpace(messages[len(messages)-1].Text)) {
 		return closeoutLeave
 	}
-	if report := input.StatusReport; report != nil && (report.State == "waiting" || report.State == "blocked") {
-		return closeoutLeave
-	}
-	nudged := false
+	prompted := false
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
-			nudged = isCloseoutPrompt(messages[i].Text)
+			prompted = isCloseoutPrompt(messages[i].Text)
 			break
 		}
+	}
+	waitsOnUser := v.NeedsUser > closeoutNudgeNeedsUser
+	if report := input.StatusReport; report != nil && (report.State == "waiting" || report.State == "blocked") {
+		if waitsOnUser && !prompted {
+			return closeoutAsk
+		}
+		return closeoutLeave
 	}
 	switch {
 	case v.NeedsUser <= closeoutCompleteNeedsUser && v.Finished >= closeoutCompleteFinished:
 		return closeoutComplete
-	case v.NeedsUser <= closeoutNudgeNeedsUser && !nudged:
-		return closeoutNudge
+	case prompted:
+		return closeoutLeave
+	case waitsOnUser:
+		return closeoutAsk
 	}
-	return closeoutLeave
+	return closeoutNudge
 }
 
-// isCloseoutPrompt also matches a close-out prompt Claude Code saved inside
+// isCloseoutPrompt reports whether text is one of Gate Inbox's own prompts,
+// the close-out or the check-in. It also matches one Claude Code saved inside
 // its pasted-content wrapper; missing that re-sent the prompt every pass.
 func isCloseoutPrompt(text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(unwrapPastedPrompt(text)), closeoutPromptPrefix)
+	text = strings.TrimSpace(unwrapPastedPrompt(text))
+	return strings.HasPrefix(text, closeoutPromptPrefix) || strings.HasPrefix(text, closeoutAskPrefix)
 }
 
 // applyCloseout acts on one tier.
@@ -143,6 +194,47 @@ func (m *Model) applyCloseout(sess store.Session, tier closeoutTier, verdict jev
 			provider, m.displayName(sess), (1-verdict.NeedsUser)*100))
 	case closeoutNudge:
 		return m.sendSentence(sess, closeoutPrompt, "“close-out”", true, false)
+	case closeoutAsk:
+		if m.jevFinish.pendingAsk == nil {
+			m.jevFinish.pendingAsk = map[string]closeoutPendingAsk{}
+		}
+		m.jevFinish.pendingAsk[sess.ID] = closeoutPendingAsk{identity: jevFinishIdentity(sess), due: m.now().Add(closeoutAskDelay)}
+	}
+	return nil
+}
+
+// closeoutPendingAsk is a check-in waiting out closeoutAskDelay for one rest.
+type closeoutPendingAsk struct {
+	identity string
+	due      time.Time
+}
+
+// sendDueCloseoutAsks sends each check-in whose delay has run out, at most
+// one per pass. One is dropped unsent once its rest is over: the row worked
+// again, was archived, was opened or typed in, or left finished. A row whose
+// pane shows a question dialog already asks the user, and typing the
+// check-in there would answer it, so that one is dropped too.
+func (m *Model) sendDueCloseoutAsks() tea.Cmd {
+	if !m.jevFinishCheck || !m.cfg.FinishCheck.Closeout || m.cfg.FinishCheck.CollectOnly {
+		m.jevFinish.pendingAsk = nil
+		return nil
+	}
+	now := m.now()
+	for id, ask := range m.jevFinish.pendingAsk {
+		sess, ok := m.sessionByID(id)
+		if !ok || sess.Archived || sess.Status != status.Finished || jevFinishIdentity(sess) != ask.identity || m.jevFinishAttended(sess) {
+			delete(m.jevFinish.pendingAsk, id)
+			continue
+		}
+		if now.Before(ask.due) {
+			continue
+		}
+		delete(m.jevFinish.pendingAsk, id)
+		if hold, _ := m.dialogHold(sess); hold != "" {
+			continue
+		}
+		logging.Info("close-out check-in", "session", sess.ID, "tool", sess.Tool)
+		return m.sendSentence(sess, closeoutAskPrompt, "“check-in”", true, false)
 	}
 	return nil
 }

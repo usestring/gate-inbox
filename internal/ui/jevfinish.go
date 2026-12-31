@@ -28,6 +28,8 @@ const (
 	jevFinishMessageChars = 1500
 	jevFinishOpeningChars = 6000
 	jevFinishTimeout      = 6 * time.Second
+	jevFinishRetryAfter   = time.Minute
+	jevFinishMaxTries     = 3
 	chromeFlag            = "--chrome"
 	jevFinishProbePrefix  = "[Gate Inbox finish probe] "
 	jevFinishProbe        = "Gate Inbox finish check, not a new task: is the work you were given in this session finished? " +
@@ -63,6 +65,14 @@ type jevFinishState struct {
 	asked            map[string]string
 	attended         map[string]string
 	chromeRelaunched map[string]bool
+	// failed holds each row's failed classifier calls for its latest finish.
+	// That finish is asked again after jevFinishRetryAfter, up to
+	// jevFinishMaxTries calls in all: a timeout used to leave the rest with
+	// no check and no log line, and an endless retry would keep calling a
+	// classifier that rejects the key.
+	failed map[string]jevFinishFailure
+	// pendingAsk holds the close-out check-ins waiting out their delay.
+	pendingAsk map[string]closeoutPendingAsk
 }
 
 type jevFinishInput struct {
@@ -86,7 +96,16 @@ type jevFinishResultMsg struct {
 	digest     string
 	input      jevFinishInput
 	verdict    jevFinishVerdict
-	ok         bool
+	// asked is whether the classifier was called; ok, whether it answered.
+	asked bool
+	ok    bool
+}
+
+// jevFinishFailure is one finish's failed classifier calls so far.
+type jevFinishFailure struct {
+	identity string
+	at       time.Time
+	tries    int
 }
 
 // jevFinishIdentity names one finish of one row: the same row finishing
@@ -108,6 +127,10 @@ func (m *Model) jevFinishCandidate() (store.Session, string, bool) {
 		}
 		identity := jevFinishIdentity(sess)
 		if m.jevFinish.checked[sess.ID] == identity || m.jevFinishAttended(sess) {
+			continue
+		}
+		if f, ok := m.jevFinish.failed[sess.ID]; ok && f.identity == identity &&
+			(f.tries >= jevFinishMaxTries || m.now().Sub(f.at) < jevFinishRetryAfter) {
 			continue
 		}
 		return sess, identity, true
@@ -192,6 +215,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), jevFinishTimeout)
 		defer cancel()
+		msg.asked = true
 		msg.verdict, msg.ok = ask(ctx, provider, jevHTTPClient, endpoint, key, msg.input)
 		return msg
 	}
@@ -308,7 +332,27 @@ func (v jevFinishVerdict) decide(report *search.StatusReport, threshold float64)
 
 func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	m.jevFinish.busy = false
-	if !msg.ok || !m.jevFinishCheck || msg.generation != m.jevFinish.generation {
+	if msg.generation != m.jevFinish.generation {
+		return nil
+	}
+	if msg.asked && !msg.ok {
+		f := m.jevFinish.failed[msg.id]
+		if f.identity != msg.identity {
+			f = jevFinishFailure{identity: msg.identity}
+		}
+		f.at, f.tries = m.now(), f.tries+1
+		if m.jevFinish.failed == nil {
+			m.jevFinish.failed = map[string]jevFinishFailure{}
+		}
+		m.jevFinish.failed[msg.id] = f
+		logging.Info("finish check failed", "session", msg.id, "tries", f.tries)
+		if m.jevFinish.checked[msg.id] == msg.identity {
+			delete(m.jevFinish.checked, msg.id)
+		}
+		return nil
+	}
+	delete(m.jevFinish.failed, msg.id)
+	if !msg.ok || !m.jevFinishCheck {
 		return nil
 	}
 	if m.jevFinish.asked == nil {

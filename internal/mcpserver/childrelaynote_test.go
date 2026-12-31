@@ -15,9 +15,9 @@ import (
 func TestCreateSessionDescribesTheRelaysThatAreOn(t *testing.T) {
 	const (
 		all     = "its questions, rests and finishes are relayed here"
-		none    = "its questions, rests and finishes are not relayed here, so check on it"
+		none    = "its questions, rests and finishes are not relayed here, so check on it until its work is done; your user answers its questions on the board, so do not ask them again"
 		dialogs = "its questions are relayed here, its rests and finishes are not"
-		rests   = "its rests and finishes are relayed here, its questions are not"
+		rests   = "its rests and finishes are relayed here, its questions are not, so check on it; your user answers its questions on the board, so do not ask them again"
 	)
 	for _, tc := range []struct{ name, delivery, want string }{
 		{"default", "", all},

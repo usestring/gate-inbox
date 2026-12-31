@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/grant"
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/relayask"
@@ -237,5 +238,42 @@ func TestRelayInputForAScreenIsWhatAdmitScreenAccepts(t *testing.T) {
 	in := relayask.ForScreen(screen, relayask.Screen{})
 	if in == nil || len(in.Questions) != 1 || !asksScreen(parentAsked(*in)[0], screen) {
 		t.Fatalf("input %+v does not match the screen as admitScreen reads it", in)
+	}
+}
+
+// With child dialog relays off the board puts the child's dialog to the user
+// itself, so nothing hands the parent the question to ask a second time.
+func TestRelaysOffLeavesTheDialogToTheUserOnTheBoard(t *testing.T) {
+	h := newSessionHarness(t)
+	load := h.sessions.loadConfig
+	h.sessions.loadConfig = func(dir string) (config.Config, error) {
+		cfg, err := load(dir)
+		off := false
+		cfg.Delivery.ChildDialogs = &off
+		return cfg, err
+	}
+	child := scriptedChild(t, h, storefront, &transcript{}, time.Now().Add(-2*time.Minute).UTC())
+
+	screen, err := h.sessions.ReadWithOptions(h.caller.ID, child.ID, ReadOptions{View: ReadDigestView})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if screen.Digest.RelayAsk != nil || !strings.Contains(screen.Digest.Next, "Do not ask them the same question") {
+		t.Fatalf("digest relay_ask = %v, next = %q; want no input and the board named", screen.Digest.RelayAsk, screen.Digest.Next)
+	}
+	if len(screen.Digest.Questions) != 1 {
+		t.Fatalf("digest questions = %+v, want the child's question still readable", screen.Digest.Questions)
+	}
+
+	_, err = h.sessions.Answer(h.caller.ID, child.ID, "Every storefront", false)
+	if !errors.Is(err, errApprovalNeedsRelay) || strings.Contains(err.Error(), `{"questions":`) ||
+		!strings.Contains(err.Error(), "Do not ask them the same question") {
+		t.Fatalf("err = %v, want a refusal that leaves the dialog to the user", err)
+	}
+
+	// A parent its user told to relay still can.
+	_, err = h.sessions.Answer(h.caller.ID, child.ID, "Every storefront", true)
+	if in := relayInput(t, err); len(in.Questions) != 1 || !sameAsk(parentAsked(in)[0], storefront) {
+		t.Fatalf("input %+v is not the child's question", in)
 	}
 }

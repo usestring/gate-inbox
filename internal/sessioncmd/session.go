@@ -2095,6 +2095,9 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 		if next, onReview := s.submitPageNext(target, raw); onReview {
 			screen.Digest.Next = next
+		} else if screen.Digest.RelayAsk != nil && operatorAnswers(r.cfg.Delivery, caller, target) {
+			screen.Digest.RelayAsk = nil
+			screen.Digest.Next = operatorAnswersNext(target.ID)
 		}
 	}
 	var native *relayask.NativeApproval

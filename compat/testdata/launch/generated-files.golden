@@ -84,7 +84,8 @@ For each child above that is waiting:
 
 1. If your brief or your user's standing decisions settle the question, answer it with
    `answer_session` and say what you answered.
-2. Otherwise put it to your user. Call AskUserQuestion with the child's header, question and options
+2. Otherwise read it with `read_session`. If `digest.next` says your user answers it on the board, leave it:
+   asking again would show them the same question twice. If not, put it to your user. Call AskUserQuestion with the child's header, question and options
    copied word for word, previews included, and with multiSelect when the child set it. Then
    pass your user's answer to `answer_session` with `relay: true`, which marks it as your user's own. A question headed Approval
    is always your user's to answer.
@@ -705,7 +706,7 @@ send_session refuses identical text to one session within ten minutes, more than
 
 # Your children's dialogs are yours
 
-If automatic dialog relays are off, use read_session to check what a child is waiting on. Answer what your brief or your user's standing decisions settle. Ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned. A session you did not create that is stuck on a dialog is not yours to answer; when your user wants it moved on, dismiss_dialog cancels the dialog without answering it and can queue your message behind it.
+Answer what your brief or your user's standing decisions settle. When automatic dialog relays are off, read_session's digest.next says your user answers the dialog on the board: do not ask them the same question. Otherwise ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned. A session you did not create that is stuck on a dialog is not yours to answer; when your user wants it moved on, dismiss_dialog cancels the dialog without answering it and can queue your message behind it.
 
 The one exception: a child stopped on a trust or add-directory dialog for its own work directory, when a spawn would open in that directory: it is inside your launch directory's repository, a worktree of it, or a directory the child's CLI already trusts. Never ask your user how to start it. Kill it with kill_session and create it again with that directory as directory, plus directory_reason if its group's pin still moves it. Any other directory, such as a fresh clone of another repository, is diverted to your launch directory and the child shows the same dialog again, and directory_reason does not change that: relay the dialog to your user. The relayed dialog says which case it is. To avoid it next time, make the child's checkout with `git worktree add` from a checkout the CLI already trusts.
 
@@ -723,6 +724,8 @@ retype. Every step below is mechanical; do not reword anything.
 
 ## 1. Decide whose call it is
 
+- `digest.next` says your user answers the dialog on the board: do not relay it, they already have it. Stop
+  here unless they ask you to relay it.
 - Header `Approval`, a permission prompt, a trust dialog: your user's. Go to step 2.
 - Anything else your brief to that child or your user's standing decisions already settle: answer it
   yourself with `mcp__gate-inbox__answer_session` (`relay` false) and stop.

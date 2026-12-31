@@ -11,6 +11,8 @@ retype. Every step below is mechanical; do not reword anything.
 
 ## 1. Decide whose call it is
 
+- `digest.next` says your user answers the dialog on the board: do not relay it, they already have it. Stop
+  here unless they ask you to relay it.
 - Header `Approval`, a permission prompt, a trust dialog: your user's. Go to step 2.
 - Anything else your brief to that child or your user's standing decisions already settle: answer it
   yourself with `mcp__gate-inbox__answer_session` (`relay` false) and stop.

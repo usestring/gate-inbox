@@ -920,11 +920,28 @@ func (m *Model) advanceTriage(leftID string) tea.Cmd {
 func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 	tried := map[string]bool{}
 	var heldUntil time.Time
+	// finishHeld is the rows passed over for their finish check (see
+	// finishwindow.go), and sessions the session rows walked so far: only the
+	// window the check reads first is held. bypass is the walk handing a held
+	// row over anyway, when the drain cannot wait.
+	var finishHeld []string
+	sessions, bypass := 0, false
 	for {
 		step, ok := m.nextTriageStep(leftID, tried)
 		if !ok {
 			if !heldUntil.IsZero() && m.clearedYields() {
-				return m.waitForReplyHandoff(leftID, heldUntil)
+				// Start the check now rather than on the next poll pass.
+				return tea.Batch(m.waitForReplyHandoff(leftID, heldUntil), m.checkFinishedWithJev())
+			}
+			// The drain cannot wait here, so a row held for its check is
+			// handed over now rather than leaving the operator at inbox zero.
+			if len(finishHeld) > 0 && !bypass {
+				bypass = true
+				for _, id := range finishHeld {
+					delete(tried, id)
+				}
+				finishHeld, heldUntil = nil, time.Time{}
+				continue
 			}
 			return nil
 		}
@@ -941,12 +958,28 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 			continue
 		}
 		next := m.rows[index].sess
+		sessions++
 		if !m.triageHasHeadPane(index) {
 			if until := m.replyHoldUntil(next, m.now()); !until.IsZero() {
 				if heldUntil.IsZero() || until.Before(heldUntil) {
 					heldUntil = until
 				}
 				continue
+			}
+			if until := m.finishPromptHoldUntil(next, m.now()); !until.IsZero() {
+				if heldUntil.IsZero() || until.Before(heldUntil) {
+					heldUntil = until
+				}
+				continue
+			}
+			if !bypass && sessions <= triageWarmAhead {
+				if until := m.finishHoldUntil(next, m.now(), true); !until.IsZero() {
+					finishHeld = append(finishHeld, next.ID)
+					if heldUntil.IsZero() || until.Before(heldUntil) {
+						heldUntil = until
+					}
+					continue
+				}
 			}
 		}
 		m.reviewsTab = false

@@ -73,6 +73,12 @@ type jevFinishState struct {
 	failed map[string]jevFinishFailure
 	// pendingAsk holds the close-out check-ins waiting out their delay.
 	pendingAsk map[string]closeoutPendingAsk
+	// inFlight is the row whose call is out, window when each finish in the
+	// drain's window entered it, and prompted when the check's prompt to each
+	// rest went out (see finishwindow.go).
+	inFlight string
+	window   map[string]finishWindowEntry
+	prompted map[string]finishPrompted
 }
 
 type jevFinishInput struct {
@@ -115,35 +121,48 @@ func jevFinishIdentity(sess store.Session) string {
 }
 
 // jevFinishCandidate picks the next finished Claude row not yet asked about,
-// and Codex rows too with the close-out check on. A pane the manager did not
-// start is left alone, since the remedy kills it.
+// and Codex rows too with the close-out check on. The rows the drain hands
+// over next go first, idle ones among them (see finishwindow.go), then the
+// rest of the board in list order. A pane the manager did not start is left
+// alone, since the remedy kills it.
 func (m *Model) jevFinishCandidate() (store.Session, string, bool) {
-	formats := historyToolFormats(m.cfg)
+	for _, sess := range m.finishWindow() {
+		if identity, ok := m.jevFinishDue(sess, true); ok {
+			return sess, identity, true
+		}
+	}
 	for _, sess := range m.sessions {
-		tool := formats[sess.Tool]
-		covered := tool == search.ToolClaude || tool == search.ToolCodex && m.cfg.FinishCheck.Closeout
-		if sess.Archived || !covered || sess.Status != status.Finished || sess.TmuxPaneID != "" {
-			continue
+		if identity, ok := m.jevFinishDue(sess, false); ok {
+			return sess, identity, true
 		}
-		identity := jevFinishIdentity(sess)
-		if m.jevFinish.checked[sess.ID] == identity || m.jevFinishAttended(sess) {
-			continue
-		}
-		if f, ok := m.jevFinish.failed[sess.ID]; ok && f.identity == identity &&
-			(f.tries >= jevFinishMaxTries || m.now().Sub(f.at) < jevFinishRetryAfter) {
-			continue
-		}
-		return sess, identity, true
 	}
 	return store.Session{}, "", false
+}
+
+// jevFinishDue is whether this finish of sess still wants a call, and its
+// identity.
+func (m *Model) jevFinishDue(sess store.Session, inWindow bool) (string, bool) {
+	if !m.jevFinishCovered(sess) || !finishRest(sess.Status, inWindow) {
+		return "", false
+	}
+	identity := jevFinishIdentity(sess)
+	if m.jevFinish.checked[sess.ID] == identity || m.jevFinishAttended(sess) {
+		return "", false
+	}
+	if f, ok := m.jevFinish.failed[sess.ID]; ok && f.identity == identity &&
+		(f.tries >= jevFinishMaxTries || m.now().Sub(f.at) < jevFinishRetryAfter) {
+		return "", false
+	}
+	return identity, true
 }
 
 func (m *Model) noteJevFinishActivity() {
 	if !m.jevFinishCheck {
 		return
 	}
+	// Idle too: the drain's window checks idle rows (see finishRest).
 	sess, ok := m.sessionByID(m.focusedID)
-	if !ok || sess.Status != status.Finished {
+	if !ok || !finishRest(sess.Status, true) {
 		return
 	}
 	if m.jevFinish.attended == nil {
@@ -163,7 +182,13 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 	key := m.jevAPIKey()
 	provider := m.classifierProvider()
 	endpoint := provider.Endpoint()
-	if !m.jevFinishCheck || key == "" || m.jevFinish.busy || m.conversation == nil {
+	if !m.jevFinishCheck || key == "" || m.conversation == nil {
+		return nil
+	}
+	if m.finishHoldActive() {
+		m.noteFinishWindow(m.finishWindow())
+	}
+	if m.jevFinish.busy {
 		return nil
 	}
 	sess, identity, ok := m.jevFinishCandidate()
@@ -175,6 +200,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 	}
 	m.jevFinish.checked[sess.ID] = identity
 	m.jevFinish.busy = true
+	m.jevFinish.inFlight = sess.ID
 	locator := search.NewLocator(m.conversation.locator.ClaudeHome, m.conversation.locator.CodexRoot)
 	tool := historyToolFormats(m.cfg)[sess.Tool]
 	lastAsked := m.jevFinish.asked[sess.ID]
@@ -332,6 +358,7 @@ func (v jevFinishVerdict) decide(report *search.StatusReport, threshold float64)
 
 func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	m.jevFinish.busy = false
+	m.jevFinish.inFlight = ""
 	if msg.generation != m.jevFinish.generation {
 		return nil
 	}
@@ -362,7 +389,7 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	sess, ok := m.sessionByID(msg.id)
 	// The row moved on while the classifier read it: the verdict is about a
 	// finish that is no longer the one on screen.
-	if !ok || sess.Archived || sess.Status != status.Finished || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
+	if !ok || sess.Archived || !finishRest(sess.Status, m.inFinishWindow(sess.ID)) || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
 		return nil
 	}
 	action := msg.verdict.decide(msg.input.StatusReport, jevFinishBandHigh)

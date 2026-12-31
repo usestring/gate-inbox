@@ -58,7 +58,10 @@ func skipTrustKeys(sess store.Session, tool config.Tool, pane string, capturedAt
 // The directory dialog has its own heading, path and choices. Match the
 // whole shape so quoted questions or other permission screens get no keys.
 func skipDirectoryTrustKeys(screen dialog.Screen) []string {
-	if len(screen.Lines) < 2 || !strings.EqualFold(screen.Legend, "Enter to confirm · Esc to cancel") {
+	// Claude Code 2.1.358 redrew the add-directory prompt so that declining
+	// exits: "No, exit" over "enter to confirm · esc to exit".
+	exits := strings.EqualFold(screen.Legend, "Enter to confirm · Esc to exit")
+	if len(screen.Lines) < 2 || !exits && !strings.EqualFold(screen.Legend, "Enter to confirm · Esc to cancel") {
 		return nil
 	}
 	lines := screen.Lines
@@ -94,6 +97,13 @@ func skipDirectoryTrustKeys(screen dialog.Screen) []string {
 		}
 	default:
 		return nil
+	}
+	if exits {
+		// Only the add-directory prompt has been seen in this form.
+		if accept != "Yes, add it" {
+			return nil
+		}
+		decline = "No, exit"
 	}
 	path, _, _ := strings.Cut(strings.TrimSpace(strings.Join(lines[1:], "\n")), "\n")
 	if len(screen.Choices) != choices || (!filepath.IsAbs(path) && path != "~" && !strings.HasPrefix(path, "~/")) ||

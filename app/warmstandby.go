@@ -27,23 +27,49 @@ import (
 const standbyWarmInterval = 20 * time.Second
 
 // startWarmStandby keeps one warmed OpenCode server ready for the next
-// session on the default provider while the standby experiment is on.
-// It warms one only when the machine has spare CPU: a cold start is
-// seconds of busy work, and warming into an already saturated box
-// would slow the sessions it means to speed up. The returned stop
-// ends the loop; a warmed server is the supervisor verb's to end (it
-// is bound to the board's liveness), not this loop's.
+// session on the default provider while the standby experiment is on and
+// sessions that could take one are being launched: one in the last
+// opencode.StandbyDemandWindow (opencode.StandbyWanted). With none, it
+// warms nothing and retires what it had warmed, so a board nobody runs
+// OpenCode on costs one stat a tick. It warms one only when the machine
+// has spare CPU: a cold start is seconds of busy work, and warming into
+// an already saturated box would slow the sessions it means to speed up.
+// The returned stop ends the loop; a warmed server is the supervisor
+// verb's to end (it is bound to the board's liveness), not this loop's.
 func startWarmStandby(dir string, cfg config.Config, st *store.Store, exe string) func() {
 	ctx, cancel := context.WithCancel(context.Background())
-	go warmStandbyLoop(ctx, dir, cfg, st, exe)
+	w := newStandbyWarmer(dir, standbyProvider(cfg), st.OpenCodeStandbyEnabled,
+		func(ctx context.Context, provider string) (int, error) {
+			return warmStandbyOnce(ctx, dir, cfg, exe, provider)
+		})
+	go w.run(ctx)
 	return cancel
 }
 
-func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *store.Store, exe string) {
+// standbyWarmer is the warm loop's state between its looks.
+type standbyWarmer struct {
+	dir      string
+	provider string // the provider it warms for; "" warms nothing
+	enabled  func() bool
+	spare    func() bool
+	warm     func(ctx context.Context, provider string) (int, error)
+	now      func() time.Time
+	started  time.Time
+
+	warmingSince, cooldownUntil time.Time
+	warming                     int // the supervisor of the warm this loop last started
+	// idle is a quiet board with nothing of this loop's left to retire:
+	// its looks are then the demand marker's stat and nothing more.
+	idle bool
+}
+
+func newStandbyWarmer(dir, provider string, enabled func() bool, warm func(context.Context, string) (int, error)) *standbyWarmer {
+	return &standbyWarmer{dir: dir, provider: provider, enabled: enabled, spare: spareCPU, warm: warm, now: time.Now, started: time.Now()}
+}
+
+func (w *standbyWarmer) run(ctx context.Context) {
 	ticker := time.NewTicker(standbyWarmInterval)
 	defer ticker.Stop()
-	var warmingSince, cooldownUntil time.Time
-	var warming int // the supervisor of the warm this loop last started
 	// The first look is taken at once rather than an interval in: a
 	// restarted board may have adopted a standby an earlier run warmed,
 	// and retires it before a launch comes along.
@@ -55,54 +81,93 @@ func warmStandbyLoop(ctx context.Context, dir string, cfg config.Config, st *sto
 			case <-ticker.C:
 			}
 		}
-		if !st.OpenCodeStandbyEnabled() {
-			warmingSince = time.Time{}
-			continue
-		}
-		if state, ok := opencode.StandbyStateAt(dir); ok && state.Alive(ctx) {
-			if ownStandby(state, standbyProvider(cfg), warming) {
-				warmingSince = time.Time{}
-				continue
-			}
-			logging.Info("retiring an OpenCode standby this board did not warm", "provider", state.Provider, "pid", state.PID)
-			opencode.RetireStandby(dir, state.PID)
-		} else if ok {
-			opencode.RemoveStandby(dir, state.PID)
-		}
-		if !warmingSince.IsZero() && opencode.StandbyClaimedFrom(dir, warming) {
-			// A session claimed the warm before this loop saw it
-			// recorded: it worked, and the next one is due now.
-			warmingSince = time.Time{}
-		}
-		if !warmingSince.IsZero() {
-			// A warm in flight records itself within seconds. One
-			// that has had over a minute, unrecorded and unclaimed,
-			// has failed without a trace (its supervisor exited):
-			// back off rather than paying a cold start every
-			// interval into the same failure.
-			if time.Since(warmingSince) < time.Minute {
-				continue
-			}
-			warmingSince = time.Time{}
-			cooldownUntil = time.Now().Add(5 * time.Minute)
-			logging.Warn("OpenCode standby warm produced no server; backing off", "provider", standbyProvider(cfg))
-			continue
-		}
-		if time.Now().Before(cooldownUntil) {
-			continue
-		}
-		provider := standbyProvider(cfg)
-		if provider == "" || !spareCPU() {
-			continue
-		}
-		supervisor, err := warmStandbyOnce(ctx, dir, cfg, exe, provider)
-		if err != nil {
-			logging.Warn("could not warm an OpenCode standby server", "provider", provider, "err", err)
-			cooldownUntil = time.Now().Add(5 * time.Minute)
-			continue
-		}
-		warmingSince, warming = time.Now(), supervisor
+		w.tick(ctx)
 	}
+}
+
+func (w *standbyWarmer) tick(ctx context.Context) {
+	if !w.enabled() {
+		w.warmingSince = time.Time{}
+		return
+	}
+	now := w.now()
+	if !opencode.StandbyWanted(w.dir, opencode.StandbyDemandWindow, now) {
+		w.quiet(ctx, now)
+		return
+	}
+	w.idle = false
+	if state, ok := opencode.StandbyStateAt(w.dir); ok && state.Alive(ctx) {
+		if ownStandby(state, w.provider, w.warming) {
+			w.warmingSince = time.Time{}
+			return
+		}
+		logging.Info("retiring an OpenCode standby this board did not warm", "provider", state.Provider, "pid", state.PID)
+		opencode.RetireStandby(w.dir, state.PID)
+	} else if ok {
+		opencode.RemoveStandby(w.dir, state.PID)
+	}
+	if !w.warmingSince.IsZero() && opencode.StandbyClaimedFrom(w.dir, w.warming) {
+		// A session claimed the warm before this loop saw it
+		// recorded: it worked, and the next one is due now.
+		w.warmingSince = time.Time{}
+	}
+	if !w.warmingSince.IsZero() {
+		// A warm in flight records itself within seconds. One
+		// that has had over a minute, unrecorded and unclaimed,
+		// has failed without a trace (its supervisor exited):
+		// back off rather than paying a cold start every
+		// interval into the same failure.
+		if now.Sub(w.warmingSince) < time.Minute {
+			return
+		}
+		w.warmingSince = time.Time{}
+		w.cooldownUntil = now.Add(5 * time.Minute)
+		logging.Warn("OpenCode standby warm produced no server; backing off", "provider", w.provider)
+		return
+	}
+	if now.Before(w.cooldownUntil) {
+		return
+	}
+	if w.provider == "" || !w.spare() {
+		return
+	}
+	supervisor, err := w.warm(ctx, w.provider)
+	if err != nil {
+		logging.Warn("could not warm an OpenCode standby server", "provider", w.provider, "err", err)
+		w.cooldownUntil = now.Add(5 * time.Minute)
+		return
+	}
+	w.warmingSince, w.warming = now, supervisor
+}
+
+// quiet is a look with no recent demand. It warms nothing and retires the
+// unclaimed standby, if one is recorded, without checking whose it is:
+// none is wanted. A warm still in flight is waited for, since it records
+// itself only once its provider has loaded, and retired on a later look;
+// so is one an earlier board run started, for the first minute after a
+// restart. After that the board is idle and stops looking: nothing but
+// this loop warms a standby, and it starts none until demand returns.
+func (w *standbyWarmer) quiet(ctx context.Context, now time.Time) {
+	if w.idle {
+		return
+	}
+	if retired, ok := opencode.RetireIdleStandby(ctx, w.dir); ok {
+		logging.Info("retired an OpenCode standby: no session has wanted one lately", "provider", retired.Provider, "window", opencode.StandbyDemandWindow)
+		// Only this loop's own warm is done with: one an earlier run left
+		// can be retired while this loop's is still on its way.
+		if retired.Supervisor == w.warming {
+			w.warmingSince = time.Time{}
+		}
+		return
+	}
+	if !w.warmingSince.IsZero() && !opencode.StandbyClaimedFrom(w.dir, w.warming) && now.Sub(w.warmingSince) < time.Minute {
+		return
+	}
+	w.warmingSince = time.Time{}
+	if now.Sub(w.started) < time.Minute {
+		return
+	}
+	w.idle = true
 }
 
 // ownStandby is whether the recorded standby is one this warmer may

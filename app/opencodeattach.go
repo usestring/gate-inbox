@@ -83,6 +83,9 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 	// this session and left in the pane's environment: the standby must
 	// hold the same one, not an older one a rotation has revoked.
 	var standby *opencode.Standby
+	if *standbyOK && err == nil {
+		noteStandbyDemand(configDir, cfg, attach.Model)
+	}
 	if *standbyOK && err == nil && attach.Model != "" && store.OpenCodeStandbyOn(configDir) {
 		if provider, model, ok := strings.Cut(attach.Model, "/"); ok && provider != "" && standbyHasModel(cfg, provider, model) {
 			fingerprint := standbyFingerprint(cfg, provider, os.Getenv(extension.ProviderKeyEnv))
@@ -153,6 +156,26 @@ func runOpencodeAttach(ctx context.Context, args []string, configDir string) err
 		extra = map[string]string{envname.OpencodeRow: attach.Row}
 	}
 	return execTUI(confined, extra)
+}
+
+// noteStandbyDemand records a launch that could claim the board's standby,
+// ready or not, so the warmer keeps one for the next (opencode.StandbyWanted).
+// Every launch and revive of an opencode session runs this verb in its pane,
+// so this is the one place that sees them all. Only a launch that could
+// claim counts: it carries --standby, which a profile-restricted,
+// skip-permissions or tracked launch does not, and runs on the provider
+// and a model the warmer's standby serves. Warming for any other launch
+// would hold a server's memory that no launch could take. It is touched
+// whatever the setting, so turning the experiment on finds the window as
+// launches left it. A failure costs this launch nothing.
+func noteStandbyDemand(configDir string, cfg config.Config, model string) {
+	provider, name, ok := strings.Cut(model, "/")
+	if !ok || provider == "" || provider != standbyProvider(cfg) || !standbyHasModel(cfg, provider, name) {
+		return
+	}
+	if err := opencode.TouchStandbyDemand(configDir); err != nil {
+		logging.Warn("could not record opencode standby demand", "err", err)
+	}
 }
 
 // standbyHasModel is whether a standby warmed for provider can start a

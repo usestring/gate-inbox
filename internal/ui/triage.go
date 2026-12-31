@@ -19,7 +19,9 @@ import (
 // because the one thing triage must never do is walk somebody into a
 // session that is mid-turn.
 //
-// A background turn can leave an answer ready to read while a shell runs.
+// A background turn can leave an answer ready to read while a shell runs, so
+// the drain still hands it over, after everything else of its priority. See
+// triageKey.shellRunning.
 // A delegating parent still has work owed to it and queues with working rows.
 //
 // A pull request somebody asked the operator to review ranks as a finished
@@ -227,8 +229,8 @@ func (m *Model) needsPerson(sess store.Session) bool {
 // waiting on anybody, so it does not count as attention, but it can be useful
 // to hand over in its turn. A background turn can have an answer on screen
 // with a shell still running behind it. A hibernated session is resting
-// work nobody has steered since it went to sleep: it comes last, after every
-// other row (see triageKey), and handing it over wakes it on its conversation
+// work nobody has steered since it went to sleep: it comes after every
+// other row at rest (see triageKey), and handing it over wakes it on its conversation
 // (see wakeForFocus). Working, starting and dead stay off, bar a working or
 // starting label flagged stale (see stalestatus.go): entering a mid-turn
 // session is the one thing triage must never do, and a dead pane cannot be
@@ -359,9 +361,15 @@ type triageKey struct {
 	deferred             int
 	errored              bool
 	// hibernating is a session hibernate stopped. It sorts after every other
-	// unmuted row, errored ones included: handing it over relaunches it, so it
-	// is the drain's last stop once nothing awake is left to steer.
+	// row at rest, errored ones included: handing it over relaunches it. Only a
+	// row with a shell still running comes later. See shellRunning.
 	hibernating bool
+	// shellRunning is a turn that ended with a shell or task still running. It
+	// sorts after every other row of its priority the drain can hand over,
+	// hibernating ones included: the session carries on by itself when the
+	// shell exits, and the resting rows wait on the operator. A row an
+	// extension says needs a person is not held back by it.
+	shellRunning bool
 	// pastBackground is a session ranked below status.Background: working,
 	// starting, hibernating or dead. It sorts under every other row of its
 	// band whatever their priority. A low background row can have a turn
@@ -398,6 +406,9 @@ func (k triageKey) before(o triageKey) bool {
 	if k.deferred != o.deferred {
 		return k.deferred < o.deferred
 	}
+	if k.shellRunning != o.shellRunning {
+		return !k.shellRunning
+	}
 	if k.hibernating != o.hibernating {
 		return !k.hibernating
 	}
@@ -433,6 +444,7 @@ func (m *Model) triageKeyOf(sess store.Session, now time.Time) triageKey {
 	}
 	if m.triageWalkable(sess) {
 		key.band = triageBandWalkable
+		key.shellRunning = m.triageStateOf(sess) == status.Background && !m.extAttention[sess.ID].NeedsPerson
 		if m.triageOrder == triageOrderOldest {
 			key.band, key.tier, key.score = triageBandScored, 0, -triageScore(sess)
 		} else if m.smartTriage {
@@ -496,7 +508,7 @@ func (m *Model) sortTriageWithChildren(sessions []store.Session, kids map[string
 			// in its pane while the parent is still blocked on it. A
 			// finished progress child with no review behind it stays the
 			// parent's informational turn, never the drain's business.
-			if (parentState == status.Working || parentState == status.Starting) &&
+			if (parentState == status.Working || parentState == status.Starting || parentState == status.Background) &&
 				m.triageStateOf(kid) != status.Waiting && !m.extAttention[kid.ID].NeedsPerson &&
 				!(sess.Status == status.Delegating && kid.Status == status.Finished && m.reviewOriginOpen(kid.ID)) {
 				continue

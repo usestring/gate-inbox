@@ -323,6 +323,71 @@ func TestJevFinishAsksOnceForTheSameTurns(t *testing.T) {
 	}
 }
 
+func TestJevFinishAsksAgainAfterADroppedVerdict(t *testing.T) {
+	t.Setenv("TYPESAFE_API_KEY", "test-key")
+	home := t.TempDir()
+	sess := store.Session{ID: "finished", Tool: "claude", Status: status.Finished, AgentSessionID: "conversation",
+		LastStatusAt: time.Now()}
+	path := filepath.Join(home, "projects", "project", sess.AgentSessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"role":"user","content":"Publish the release"}}
+{"type":"assistant","message":{"role":"assistant","content":"Shipped."}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__gate-inbox__report_status","input":{"state":"done","note":"Shipped."}}]}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	previous := jevHTTPClient
+	t.Cleanup(func() { jevHTTPClient = previous })
+	jevHTTPClient = &http.Client{Transport: jevFinishTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.4},"missing_chrome":{"type":"noul","noul":0.1}}}`))}, nil
+	})}
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+		sessions: []store.Session{sess}, jevFinishCheck: true,
+		conversation: &conversationView{locator: search.NewLocator(home, "")}}
+
+	restamp := func() {
+		m.sessions[0].LastStatusAt = m.sessions[0].LastStatusAt.Add(2 * time.Second)
+	}
+	check := func(during func()) {
+		t.Helper()
+		finish := m.checkFinishedWithJev()
+		if finish == nil {
+			t.Fatal("the rest is not a candidate")
+		}
+		msg := finish().(jevFinishResultMsg)
+		during()
+		m.applyJevFinish(msg)
+	}
+
+	// The finish is restamped while the classifier reads it.
+	check(restamp)
+	check(func() {})
+	if calls != 2 {
+		t.Fatalf("JEV calls = %d, want 2: the first verdict was dropped", calls)
+	}
+
+	// The row leaves its rest during the call and returns to the same one.
+	restamp()
+	m.jevFinish.asked = nil
+	check(func() { m.sessions[0].Status = status.Working })
+	m.sessions[0].Status = status.Finished
+	check(func() {})
+	if calls != 4 {
+		t.Fatalf("JEV calls = %d, want 4: the third verdict was dropped", calls)
+	}
+
+	// A verdict that was used still settles the same turns.
+	restamp()
+	check(func() {})
+	if calls != 4 {
+		t.Fatalf("JEV calls = %d, want 4 for unchanged turns", calls)
+	}
+}
+
 func TestJevFinishEvidenceKeepsOpeningOutsideTail(t *testing.T) {
 	opening := "Count the records and verify the result"
 	messages := []search.Message{

@@ -55,11 +55,16 @@ func TestAWithheldVariableReachesNoProcessInThePane(t *testing.T) {
 // A launch script holds the session's keys, so it removes itself as soon as
 // its shell has it open, whether that shell runs it or sources it.
 func TestALaunchScriptRemovesItself(t *testing.T) {
+	// macOS keeps it in /usr/bin and has no /bin/true.
+	truePath, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
 	env := map[string]string{"GI_TEST_KEY": "secret"}
 	for label, shell := range map[string]launchShell{
-		"run":     {path: "/bin/true"},
+		"run":     {path: truePath},
 		"sourced": {path: "/bin/sh", flags: []string{"-l"}},
 	} {
 		path := filepath.Join(dir, label+".sh")

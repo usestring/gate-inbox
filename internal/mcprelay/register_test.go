@@ -163,8 +163,26 @@ func TestTheRealClaudeSeesTheRelayConnectedWithNoBinary(t *testing.T) {
 	if err != nil || path != filepath.Join(configDir, ".claude.json") {
 		t.Fatalf("state path = %q, %v", path, err)
 	}
+	// `claude mcp list` checks no server in a folder its config does not
+	// trust, so it runs in a scratch one the scratch config trusts.
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted, err := json.Marshal(map[string]any{"projects": map[string]any{project: map[string]any{"hasTrustDialogAccepted": true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, trusted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = project
+		return cmd
+	}
 	claude := func(args ...string) error {
-		out, err := exec.Command(bin, args...).CombinedOutput()
+		out, err := command(args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("claude %v: %v\n%s", args, err, out)
 		}
@@ -174,7 +192,7 @@ func TestTheRealClaudeSeesTheRelayConnectedWithNoBinary(t *testing.T) {
 	if _, err := Register(claude, path, home, filepath.Join(t.TempDir(), "gone")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(bin, "mcp", "list").CombinedOutput()
+	out, err := command("mcp", "list").CombinedOutput()
 	if err != nil {
 		t.Fatalf("claude mcp list: %v\n%s", err, out)
 	}

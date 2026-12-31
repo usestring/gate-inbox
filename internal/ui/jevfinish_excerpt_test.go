@@ -105,8 +105,8 @@ func TestJevFinishChecksALongRequestButNeverCallsItDone(t *testing.T) {
 	if got := finished.decide(evidence, jevFinishBandHigh); got == jevFinishDone {
 		t.Fatal("an excerpt was called done")
 	}
-	if got := finished.closeoutTier(evidence); got != closeoutNudge {
-		t.Fatalf("close-out tier = %v, want nudge: the agent, which read the whole request, decides", got)
+	if got := finished.closeoutTier(evidence); got != closeoutLeave {
+		t.Fatalf("close-out tier = %v, want leave: the omitted part may still be open", got)
 	}
 	whole := evidence
 	whole.excerpted = false
@@ -117,6 +117,15 @@ func TestJevFinishChecksALongRequestButNeverCallsItDone(t *testing.T) {
 	noChrome := jevFinishVerdict{SameGoal: 0.99, Finished: 0.05, MissingChrome: 0.97}
 	if got := noChrome.decide(evidence, jevFinishBandHigh); got != jevFinishNone {
 		t.Fatalf("excerpt decide = %v, want no Chrome relaunch", got)
+	}
+	// The prompts that do not rest on completion still go out.
+	for want, verdict := range map[closeoutTier]jevFinishVerdict{
+		closeoutAsk:   {SameGoal: 0.99, Finished: 0.05, NeedsUser: 0.95},
+		closeoutNudge: {SameGoal: 0.99, Finished: 0.05, NeedsUser: 0.05},
+	} {
+		if got := verdict.closeoutTier(evidence); got != want {
+			t.Fatalf("excerpt tier = %v, want %v", got, want)
+		}
 	}
 	// A rest after a Gate Inbox prompt is still left alone.
 	prompted := evidence
@@ -150,8 +159,8 @@ func TestJevFinishExcerptVerdictOnTheBoard(t *testing.T) {
 			if strings.Contains(m.errBar.text, "looks complete") || strings.Contains(m.errBar.text, "is done") {
 				t.Fatalf("status bar = %q, want no done notice for an excerpt", m.errBar.text)
 			}
-			if closeout && (cmd == nil || !strings.Contains(m.errBar.text, "close-out")) {
-				t.Fatalf("sent = %v, status bar = %q, want the close-out nudge", cmd != nil, m.errBar.text)
+			if cmd != nil || strings.Contains(m.errBar.text, "close-out") {
+				t.Fatalf("sent = %v, status bar = %q, want the session left alone", cmd != nil, m.errBar.text)
 			}
 		})
 	}

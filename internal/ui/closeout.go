@@ -146,8 +146,8 @@ func askCloseout(ctx context.Context, provider classifier.Provider, client *http
 // complete tier; it gets the check-in only when it reads as waiting on the
 // user, since waiting on CI, a child or a timer is a rest to leave alone.
 // Excerpted evidence never reads complete: the omitted part can hold the
-// work still open, so a rest that would read complete is nudged instead, and
-// the agent, which reads its whole transcript, decides what is left.
+// work still open, so a rest that would read complete is left alone. It can
+// still be nudged or checked in on, which only the visible text decides.
 func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	messages := input.Messages
 	if len(messages) == 0 {
@@ -171,7 +171,10 @@ func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 		return closeoutLeave
 	}
 	switch {
-	case !input.excerpted && v.NeedsUser <= closeoutCompleteNeedsUser && v.Finished >= closeoutCompleteFinished:
+	case v.NeedsUser <= closeoutCompleteNeedsUser && v.Finished >= closeoutCompleteFinished:
+		if input.excerpted {
+			return closeoutLeave
+		}
 		return closeoutComplete
 	case prompted:
 		return closeoutLeave

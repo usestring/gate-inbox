@@ -28,8 +28,8 @@ func TestWorkingSortsBelowEveryWalkableRow(t *testing.T) {
 		if !sameSet(ids[len(ids)-2:], []string{"busy", "fanout"}) {
 			t.Fatalf("smart=%v: order %v, want working and delegating last", smart, ids)
 		}
-		if slices.Index(ids, "shell") > slices.Index(ids, "broke") {
-			t.Fatalf("smart=%v: order %v, want background above the failed turn", smart, ids)
+		if slices.Index(ids, "shell") < slices.Index(ids, "broke") {
+			t.Fatalf("smart=%v: order %v, want background under the failed turn", smart, ids)
 		}
 	}
 }
@@ -130,5 +130,56 @@ func TestSkippingABackgroundFinishAcknowledgesIt(t *testing.T) {
 	}
 	if got.Status != status.Background || !got.Acked {
 		t.Fatalf("after the skip: status %q acked %v, want background and acked", got.Status, got.Acked)
+	}
+}
+
+// A session with a shell still running carries on by itself, so it queues
+// under every resting row of its priority, hibernating ones included, and its
+// resting children do not lift it. A question, its own child's or one an
+// extension escalates, still does.
+func TestShellRunningSortsUnderHibernating(t *testing.T) {
+	for _, order := range []struct {
+		name          string
+		smart, oldest bool
+	}{{"strict", false, false}, {"smart", true, false}, {"oldest", false, true}} {
+		t.Run(order.name, func(t *testing.T) {
+			m := buildModel(t)
+			m.smartTriage = order.smart
+			if order.oldest {
+				m.triageOrder = triageOrderOldest
+			}
+			at := m.now().Add(-time.Minute)
+			sorted := func(kids map[string][]store.Session) []string {
+				sessions := []store.Session{
+					{ID: "busy", Status: status.Working, LastStatusAt: at},
+					{ID: "shell", Status: status.Background, LastStatusAt: at.Add(-time.Hour)},
+					{ID: "asleep", Status: status.Hibernating, LastStatusAt: at},
+					{ID: "broke", Status: status.Errored, LastStatusAt: at},
+					{ID: "napping", Status: status.Idle, LastStatusAt: at},
+				}
+				m.sortTriageWithChildren(sessions, kids)
+				var ids []string
+				for _, s := range sessions {
+					ids = append(ids, s.ID)
+				}
+				return ids
+			}
+			want := []string{"napping", "broke", "asleep", "shell", "busy"}
+			if got := sorted(nil); !slices.Equal(got, want) {
+				t.Fatalf("order %v, want %v", got, want)
+			}
+			kid := store.Session{ID: "kid", ParentID: "shell", Status: status.Finished, LastStatusAt: at}
+			if got := sorted(map[string][]store.Session{"shell": {kid}}); !slices.Equal(got, want) {
+				t.Fatalf("with a finished child: order %v, want %v", got, want)
+			}
+			kid.Status = status.Waiting
+			if got := sorted(map[string][]store.Session{"shell": {kid}}); slices.Index(got, "shell") > slices.Index(got, "asleep") {
+				t.Fatalf("with a child's question: order %v, want its parent above hibernating", got)
+			}
+			m.extAttention = map[string]Attention{"shell": {NeedsPerson: true}}
+			if got := sorted(nil); slices.Index(got, "shell") > slices.Index(got, "asleep") {
+				t.Fatalf("escalated: order %v, want it above hibernating", got)
+			}
+		})
 	}
 }

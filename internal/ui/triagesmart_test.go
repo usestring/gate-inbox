@@ -548,10 +548,10 @@ func TestOperatorSubmissionReleasesEchoForStreaming(t *testing.T) {
 	}
 }
 
-// A turn that ended with a shell still running hands over after every
-// finished turn, however much more recently it ended, and before idle rows.
+// A turn that ended with a shell still running hands over after every other
+// row of its priority, however much more recently it ended.
 // Priority still orders ahead of state, so an urgent background turn leads.
-func TestSmartTriageRanksBackgroundUnderFinishes(t *testing.T) {
+func TestSmartTriageRanksBackgroundLast(t *testing.T) {
 	seen := smartSess("seen", status.Idle, 3*time.Hour)
 	seen.Acked = true
 	m := smartFleet(t,
@@ -560,8 +560,8 @@ func TestSmartTriageRanksBackgroundUnderFinishes(t *testing.T) {
 		seen,
 		smartSess("napping", status.Idle, 4*time.Hour),
 	)
-	if got := drainOrder(m); !slices.Equal(got, []string{"done", "seen", "shell", "napping"}) {
-		t.Fatalf("drain = %v, want finishes, then the background turn, then idle", got)
+	if got := drainOrder(m); !slices.Equal(got, []string{"done", "seen", "napping", "shell"}) {
+		t.Fatalf("drain = %v, want finishes, then idle, then the background turn", got)
 	}
 
 	urgent := smartSess("shell", status.Background, time.Minute)

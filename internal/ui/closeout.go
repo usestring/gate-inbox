@@ -43,10 +43,13 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	// closeoutAskDelay is how long a rest that waits on the user sits idle
-	// before the check-in goes. On the operator's own rests, hand-typed
-	// nudges came about five minutes after the rest and other replies a
-	// little sooner: a shorter wait would cut into more of those replies.
-	closeoutAskDelay = 5 * time.Minute
+	// before the check-in goes. It is short because the aim is fewer turns
+	// the operator has to type: a check-in that lands first replaces a
+	// hand-typed nudge, and one that lands before a reply the operator would
+	// have sent anyway costs them nothing, while every minute of wait lets
+	// more of their quick nudges go first. Opening or typing in the session
+	// still cancels it.
+	closeoutAskDelay = 30 * time.Second
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
 	// closeoutStepNeedsUser is the step both prompts share for a session

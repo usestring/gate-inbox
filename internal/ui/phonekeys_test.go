@@ -15,6 +15,8 @@ import (
 // phone the footer leads with the exit instead, and names the walk on alt+>
 // whether or not a triage is running.
 func TestAPhoneFocusedFooterLeadsWithTheWayBack(t *testing.T) {
+	// macOS draws alt+> as ⌥>.
+	t.Cleanup(keymap.UseOSForTests("linux"))
 	for _, triage := range []bool{false, true} {
 		m := shotModel()
 		m.width, m.height = phoneCols, phoneRows

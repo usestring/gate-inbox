@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/snippets"
 	"github.com/usestring/gate-inbox/internal/status"
 )
@@ -13,6 +14,8 @@ import (
 // On a phone the focused footer is the way out and the walk, in that order,
 // and both fit the 48-column row the docs promise them on.
 func TestThePhoneFocusFooterNamesBackAndNext(t *testing.T) {
+	// macOS draws alt+> as ⌥>.
+	t.Cleanup(keymap.UseOSForTests("linux"))
 	m := buildModel(t)
 	m.width, m.height = 48, 25
 	m.mode = modeFocus

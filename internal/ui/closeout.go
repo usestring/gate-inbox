@@ -43,20 +43,22 @@ const (
 	closeoutNudgeNeedsUser    = 0.30
 
 	// closeoutAskDelay is how long a rest that waits on the user sits idle
-	// before the check-in goes. The operator's own hand-typed nudges came a
-	// median of five and a half minutes after the rest, and other replies a
-	// median of four: a shorter wait would land on more of those replies.
+	// before the check-in goes. On the operator's own rests, hand-typed
+	// nudges came about five minutes after the rest and other replies a
+	// little sooner: a shorter wait would cut into more of those replies.
 	closeoutAskDelay = 5 * time.Minute
 
 	closeoutPromptPrefix = "[Gate Inbox close-out] "
 	// closeoutStepNeedsUser is the step both prompts share for a session
-	// that still needs the user, so neither lets one end on an unanswered
-	// question. It matches the hand-sent checklist's step 3.
+	// that still needs the user. A session told only to keep working or end
+	// itself tends to close, or restate its need in prose, with the user's
+	// part still unanswered; this keeps the question in front of them.
 	closeoutStepNeedsUser = "If something still needs the user, assume they have not read your last message. " +
 		"Where a choice is reversible and in scope, take your recommended option and tell them. " +
-		"For anything else, including every approval you are required to get, ask with your question tool and keep this session open: " +
+		"For anything else, including every approval you are required to get, ask with your question tool: " +
 		"what the user is deciding, why now, the options and your recommendation, in a few short lines that make sense on their own, " +
-		"one question per real decision. This message is automatic and approves nothing."
+		"one question per real decision. Do not end this session while such a question is unanswered. " +
+		"This message is automatic and approves nothing."
 	// closeoutPrompt tells the agent to keep working, including on other
 	// valuable work it found along the way, until only an external dependency
 	// or a question for the user is left, then to end the session itself with
@@ -210,7 +212,7 @@ type closeoutPendingAsk struct {
 // pane shows a question dialog already asks the user, and typing the
 // check-in there would answer it, so that one is dropped too.
 func (m *Model) sendDueCloseoutAsks() tea.Cmd {
-	if !m.jevFinishCheck || m.cfg.FinishCheck.CollectOnly {
+	if !m.jevFinishCheck || !m.cfg.FinishCheck.Closeout || m.cfg.FinishCheck.CollectOnly {
 		m.jevFinish.pendingAsk = nil
 		return nil
 	}

@@ -119,6 +119,7 @@ func TestCloseoutCheckInWaitsForIdleRest(t *testing.T) {
 		}, false},
 		{"row no longer finished", closeoutAskDelay, func(m *Model) { m.sessions[0].Status = status.Idle }, false},
 		{"check turned off", closeoutAskDelay, func(m *Model) { m.jevFinishCheck = false }, false},
+		{"close-out turned off", closeoutAskDelay, func(m *Model) { m.cfg.FinishCheck.Closeout = false }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
@@ -174,9 +175,20 @@ func TestFinishCheckRetriesAfterFailure(t *testing.T) {
 	if _, _, ok := m.jevFinishCandidate(); ok {
 		t.Fatal("failed row asked again at once")
 	}
-	now = now.Add(jevFinishRetryAfter)
-	if got, _, ok := m.jevFinishCandidate(); !ok || got.ID != sess.ID {
-		t.Fatal("failed row not asked again after the retry delay")
+	for try := 2; try <= jevFinishMaxTries; try++ {
+		now = now.Add(jevFinishRetryAfter)
+		if got, _, ok := m.jevFinishCandidate(); !ok || got.ID != sess.ID {
+			t.Fatalf("failed row not asked again after the retry delay (try %d)", try)
+		}
+		m.applyJevFinish(jevFinishResultMsg{id: sess.ID, identity: identity, asked: true})
+	}
+	now = now.Add(time.Hour)
+	if _, _, ok := m.jevFinishCandidate(); ok {
+		t.Fatalf("failed row asked again after %d tries", jevFinishMaxTries)
+	}
+	m.sessions[0].LastStatusAt = m.sessions[0].LastStatusAt.Add(time.Minute)
+	if _, _, ok := m.jevFinishCandidate(); !ok {
+		t.Fatal("a new finish of a row that gave up is not asked about")
 	}
 }
 

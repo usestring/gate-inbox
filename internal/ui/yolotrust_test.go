@@ -144,6 +144,38 @@ func TestSkipTrustKeysAcceptsClaudesSessionOnlyDirectoryTrust(t *testing.T) {
 
 // A restart or revive starts the window again: the relaunched CLI can raise
 // the dialog in a directory it has not been trusted with yet.
+// Claude Code 2.1.358's add-directory prompt, whose cursor starts on "No,
+// exit": only the whole new shape is answered, never a mix of the two.
+func TestSkipTrustKeysAcceptsClaude358sAddDirectoryPrompt(t *testing.T) {
+	raw, err := os.ReadFile("../status/testdata/claude-2.1.358-add-directory.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := string(raw)
+	launched := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	at := launched.Add(time.Hour)
+	sess := store.Session{ID: "s1", Tool: "claude", SkipPermissions: true, CreatedAt: launched, Cwd: "/home/user/work/repo"}
+	if got := skipTrustKeys(sess, skipTrustTool(), pane, at); !slices.Equal(got, []string{"Down", "Enter"}) {
+		t.Fatalf("keys %q, want Down Enter", got)
+	}
+	asked := sess
+	asked.SkipPermissions = false
+	if got := skipTrustKeys(asked, skipTrustTool(), pane, at); got != nil {
+		t.Fatalf("permissions not skipped: keys %q, want none", got)
+	}
+	for name, change := range map[string][]string{
+		"old decline":    {"No, exit", "No, leave it out"},
+		"old legend":     {"esc to exit", "esc to cancel"},
+		"another prompt": {"Adding a new directory:", "Adding a new server:"},
+		"unseen move":    {"Adding a new directory:", "Moving to a new directory:", "Yes, add it", "Yes, move here"},
+		"no path":        {"/home/user/repo", "the repo"},
+	} {
+		if got := skipTrustKeys(sess, skipTrustTool(), strings.NewReplacer(change...).Replace(pane), at); got != nil {
+			t.Errorf("%s: keys %q, want none", name, got)
+		}
+	}
+}
+
 func TestSkipTrustKeysWindowFollowsTheLatestLaunch(t *testing.T) {
 	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	relaunched := created.Add(time.Hour)

@@ -11,7 +11,8 @@ package ui
 // triageUpcoming reading the warm pass and the rail's next marker use. The
 // hold never changes that reading: a held row stays in the window, so the
 // check that is meant to read it still does. Only the handover, and the
-// marker that names it, pass over a held row.
+// marker that names it, pass over a held row. A rest the check has just
+// prompted is passed over too, for finishPromptHold from the send.
 
 import (
 	"time"
@@ -26,10 +27,22 @@ import (
 // call itself gives up after jevFinishTimeout.
 const finishHoldLimit = 10 * time.Second
 
-// finishWindowEntry is when one finish of a row entered the window.
+// finishPromptHold is how long the drain passes over a rest the check has just
+// prompted, from the send. The landing the send armed is walked past already,
+// but it lapses when the agent is not seen taking the line, and the row reads
+// finished until a poll shows the turn the prompt started.
+const finishPromptHold = 5 * time.Second
+
+// finishWindowEntry is when one finish of a row entered the window, and
+// finishPrompted when the check's prompt to one went out.
 type finishWindowEntry struct {
 	identity string
 	since    time.Time
+}
+
+type finishPrompted struct {
+	identity string
+	at       time.Time
 }
 
 // finishWindow is the sessions among the drain's next handoffs, in the order
@@ -144,10 +157,43 @@ func (m *Model) finishHoldUntil(sess store.Session, now time.Time, record bool) 
 	return time.Time{}
 }
 
+// noteFinishPrompt starts the hold on a rest the check's prompt just went out
+// to. A send that failed never gets here, so it holds nothing.
+func (m *Model) noteFinishPrompt(sess store.Session, text string) {
+	if !isCloseoutPrompt(text) {
+		return
+	}
+	now := m.now()
+	for id, p := range m.jevFinish.prompted {
+		if !now.Before(p.at.Add(finishPromptHold)) {
+			delete(m.jevFinish.prompted, id)
+		}
+	}
+	if m.jevFinish.prompted == nil {
+		m.jevFinish.prompted = map[string]finishPrompted{}
+	}
+	m.jevFinish.prompted[sess.ID] = finishPrompted{identity: jevFinishIdentity(sess), at: now}
+}
+
+// finishPromptHoldUntil is when the drain stops passing over sess for a prompt
+// the check sent it, zero once the rest is over or the hold has run out. It
+// applies wherever the row sits in the queue and is never waived, since
+// handing over a row just prompted shows the operator a turn starting.
+func (m *Model) finishPromptHoldUntil(sess store.Session, now time.Time) time.Time {
+	p, ok := m.jevFinish.prompted[sess.ID]
+	if !ok || p.identity != jevFinishIdentity(sess) || !finishRest(sess.Status, true) {
+		return time.Time{}
+	}
+	if until := p.at.Add(finishPromptHold); now.Before(until) {
+		return until
+	}
+	return time.Time{}
+}
+
 // nextTriageHandover is the step a handover from leftID would make now: the
-// first not held for its finish check, else the first held one, which is the
-// one the drain hands over at the bound. The rail's marker reads it so that
-// it names what the drain will do.
+// first not held for its finish check or a prompt it sent, else the first
+// held one, which is the one the drain hands over at the bound. The rail's
+// marker reads it so that it names what the drain will do.
 func (m *Model) nextTriageHandover(leftID string) (triageStep, bool) {
 	tried := map[string]bool{}
 	now := m.now()
@@ -164,7 +210,11 @@ func (m *Model) nextTriageHandover(leftID string) (triageStep, bool) {
 		}
 		sessions++
 		sess := m.rows[step.row].sess
-		if sessions > triageWarmAhead || m.triageHasHeadPane(step.row) || m.finishHoldUntil(sess, now, false).IsZero() {
+		if m.triageHasHeadPane(step.row) {
+			return step, true
+		}
+		prompted := !m.finishPromptHoldUntil(sess, now).IsZero()
+		if !prompted && (sessions > triageWarmAhead || m.finishHoldUntil(sess, now, false).IsZero()) {
 			return step, true
 		}
 		tried[step.triedKey(m)] = true

@@ -17,9 +17,14 @@ import (
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
+	"github.com/usestring/gate-inbox/internal/tmux"
 )
 
 const snippetSenderID = store.SnippetSenderID
+
+// errComposerDraft is an automatic prompt left unsent over the operator's
+// draft.
+var errComposerDraft = errors.New("a draft is in its composer")
 
 // sendSentence is the guarded path behind every key that answers a session
 // with a canned line: each of the operator's own snippets, from any surface.
@@ -48,6 +53,9 @@ const snippetSenderID = store.SnippetSenderID
 // the rest when it has gone out.
 func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, handOver bool) tea.Cmd {
 	started := time.Now()
+	// The finish check's own prompts go out with nobody at the keys, so they
+	// never answer a question and never go over a draft (see the send below).
+	auto := submit && isCloseoutPrompt(text)
 	if sess.Archived {
 		m.errBar.text = m.displayName(sess) + " is archived — " + m.pressTo(keymap.ContextList, keymap.Restore, "restore it first")
 		return nil
@@ -65,7 +73,7 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 		// A question with a free-text row takes the sentence there instead:
 		// the words are typed into its "Type something" row and submitted,
 		// which is the same answer the operator would key by hand.
-		if submit && m.typeQuestion != nil {
+		if submit && !auto && m.typeQuestion != nil {
 			if held, ok := dialog.Inspect(pane); ok && held.TakesWords() {
 				// Offline, the answer would start a turn the agent cannot
 				// finish, and the outbox below types into a prompt, not a
@@ -126,9 +134,20 @@ func (m *Model) sendSentence(sess store.Session, text, quoted string, submit, ha
 	// the pane repaints, and a pane mid-launch can take a moment: the line
 	// is the acknowledgement, and sentenceSent replaces it with the outcome.
 	m.errBar.text = "sending " + quoted + " to " + m.displayName(sess)
+	poller := m.poller
 	return m.queueSend(sess.ID, func() error {
 		if !paneAlive(driver, sess.ID) {
 			return errPaneGone
+		}
+		// The Enter would submit the operator's unsent line with the prompt.
+		// The composer is read here, on the send line, since it is two tmux
+		// calls; a read that fails sends nothing either.
+		if auto {
+			if draft, err := poller.composerDraft(sess, tmux.Capture{}); err != nil {
+				return err
+			} else if draft != "" {
+				return errComposerDraft
+			}
 		}
 		return sendTextTo(driver, sess.ID, text)
 	}, func(m *Model, err error) tea.Cmd {
@@ -160,6 +179,7 @@ func (m *Model) sentenceSent(sess store.Session, text, quoted string, started ti
 	// SendText pastes the sentence and presses Enter, which sends whatever
 	// the operator had written in the composer with it.
 	m.notePaneInput(extension.PaneInput{SessionID: sess.ID, Text: text, Paste: true, Sends: true, At: started})
+	m.noteFinishPrompt(sess, text)
 	var look tea.Cmd
 	if ours {
 		// The window runs from the Enter: time spent queued behind an earlier

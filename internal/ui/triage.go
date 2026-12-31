@@ -966,6 +966,12 @@ func (m *Model) advanceTriageInScope(leftID string) tea.Cmd {
 				}
 				continue
 			}
+			if until := m.finishPromptHoldUntil(next, m.now()); !until.IsZero() {
+				if heldUntil.IsZero() || until.Before(heldUntil) {
+					heldUntil = until
+				}
+				continue
+			}
 			if !bypass && sessions <= triageWarmAhead {
 				if until := m.finishHoldUntil(next, m.now(), true); !until.IsZero() {
 					finishHeld = append(finishHeld, next.ID)

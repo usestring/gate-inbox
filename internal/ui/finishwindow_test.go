@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -308,5 +310,108 @@ func TestChildRowsAreOutsideTheWindow(t *testing.T) {
 	m.advanceTriage("")
 	if m.replies.hold != nil {
 		t.Fatal("drain held for a child row")
+	}
+}
+
+// A prompt the check sends arms a landing the drain walks past, but the
+// landing lapses when the agent is not seen taking the line, and the row still
+// reads finished: the drain keeps passing over it for a few seconds from the
+// send, and not at all once the send failed.
+func TestDrainHoldsARestItJustPrompted(t *testing.T) {
+	input := jevFinishInput{InitialRequest: "Export the report",
+		Messages: []suggestMessage{{Role: "assistant", Text: "Exported the first half."}}}
+	for _, tc := range []struct {
+		name    string
+		verdict jevFinishVerdict
+	}{
+		{"close-out", jevFinishVerdict{SameGoal: 0.9, Finished: 0.1, NeedsUser: 0.2}},
+		{"check-in", jevFinishVerdict{SameGoal: 0.9, Finished: 0.1, NeedsUser: 0.8}},
+	} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/failed=%v", tc.name, failed), func(t *testing.T) {
+				m, now := finishWindowModel(t, 1)
+				head := m.sessions[0]
+				identity := jevFinishIdentity(head)
+				m.jevFinish.checked = map[string]string{head.ID: identity}
+				m.jevFinish.busy, m.jevFinish.inFlight = true, head.ID
+				send := m.applyJevFinish(jevFinishResultMsg{id: head.ID, identity: identity, ok: true, asked: true,
+					input: input, verdict: tc.verdict})
+				armed := m.landings[head.ID]
+				if send == nil || armed == nil {
+					t.Fatal("the verdict sent no prompt")
+				}
+				var err error
+				if failed {
+					err = errors.New("tmux: no server running")
+				}
+				m.sentenceSent(head, armed.text, tc.name, time.Now(), armed, err)
+				// The landing lapses unseen.
+				m.dropLanding(head.ID)
+				start := *now
+				m.advanceTriage("")
+				if failed {
+					if m.mode != modeFocus || focusedName(t, m) != head.Name {
+						t.Fatalf("a failed send still held the row: mode %v", m.mode)
+					}
+					return
+				}
+				if m.mode == modeFocus || m.replies.hold == nil {
+					t.Fatalf("the drain opened the row it just prompted: mode %v", m.mode)
+				}
+				*now = start.Add(finishPromptHold)
+				if cmd := m.resumeReplyTriage(); cmd == nil || m.mode != modeFocus || focusedName(t, m) != head.Name {
+					t.Fatalf("a prompted row still at rest never reached the operator: mode %v", m.mode)
+				}
+			})
+		}
+	}
+}
+
+// Typing in an idle row is attending to it, as in a finished one: the check
+// leaves that rest alone once the operator moves on.
+func TestTypingInAnIdleRowKeepsTheCheckOff(t *testing.T) {
+	m, _ := finishWindowModel(t, 1)
+	id := m.sessions[0].ID
+	setRowStatus(m, id, status.Idle)
+	m.mode, m.focusedID = modeFocus, id
+	m.noteFocusActivity()
+	m.mode, m.focusedID = modeList, ""
+	if got, _, ok := m.jevFinishCandidate(); ok {
+		t.Fatalf("checked the idle row %q the operator typed in", got.ID)
+	}
+	if !m.finishHoldUntil(m.sessions[0], m.now(), false).IsZero() {
+		t.Fatal("held the idle row the operator typed in")
+	}
+}
+
+// An automatic prompt is pasted and submitted, which would send the
+// operator's unsent draft with it: it is not sent over one.
+func TestAutomaticPromptIsNotSentOverADraft(t *testing.T) {
+	for name, prompt := range map[string]string{"close-out": closeoutPrompt, "check-in": closeoutAskPrompt} {
+		t.Run(name, func(t *testing.T) {
+			m := buildModel(t)
+			sess := spawnedSession(t, m, "ready-tool")
+			if err := m.tmux.Paste(sess.ID, "USERTEXT-stray"); err != nil {
+				t.Fatalf("paste: %v", err)
+			}
+			settledPane(t, m, sess.ID, "USERTEXT-stray")
+			cmd := m.sendSentence(sess, prompt, "“prompt”", true, false)
+			if cmd == nil {
+				t.Fatal("no send queued")
+			}
+			for _, msg := range runBatch(cmd) {
+				m.Update(msg)
+			}
+			pane := settledPane(t, m, sess.ID, "USERTEXT-stray")
+			if strings.Contains(pane, "Gate Inbox") {
+				t.Fatalf("the prompt went over the draft:\n%s", pane)
+			}
+			if _, pending := m.landings[sess.ID]; pending {
+				t.Fatal("a prompt left unsent still has a landing")
+			}
+			if !strings.Contains(m.errBar.text, errComposerDraft.Error()) {
+				t.Fatalf("the prompt was held back for another reason: %q", m.errBar.text)
+			}
+		})
 	}
 }

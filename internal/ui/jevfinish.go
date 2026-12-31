@@ -73,10 +73,12 @@ type jevFinishState struct {
 	failed map[string]jevFinishFailure
 	// pendingAsk holds the close-out check-ins waiting out their delay.
 	pendingAsk map[string]closeoutPendingAsk
-	// inFlight is the row whose call is out, and window when each finish in
-	// the drain's window entered it (see finishwindow.go).
+	// inFlight is the row whose call is out, window when each finish in the
+	// drain's window entered it, and prompted when the check's prompt to each
+	// rest went out (see finishwindow.go).
 	inFlight string
 	window   map[string]finishWindowEntry
+	prompted map[string]finishPrompted
 }
 
 type jevFinishInput struct {
@@ -158,8 +160,9 @@ func (m *Model) noteJevFinishActivity() {
 	if !m.jevFinishCheck {
 		return
 	}
+	// Idle too: the drain's window checks idle rows (see finishRest).
 	sess, ok := m.sessionByID(m.focusedID)
-	if !ok || sess.Status != status.Finished {
+	if !ok || !finishRest(sess.Status, true) {
 		return
 	}
 	if m.jevFinish.attended == nil {

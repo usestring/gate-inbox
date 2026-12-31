@@ -108,6 +108,29 @@ func TestStandbyWarmerExpiredDemandRetiresInFlightWarm(t *testing.T) {
 	}
 }
 
+// Retiring a standby an earlier run left does not end the wait for this
+// loop's own warm, which would otherwise record itself after the loop
+// went idle and hold its memory until its TTL.
+func TestStandbyWarmerQuietKeepsWaitingForOwnWarm(t *testing.T) {
+	home := t.TempDir()
+	if err := opencode.TouchStandbyDemand(home); err != nil {
+		t.Fatal(err)
+	}
+	warms := 0
+	w := testWarmer(home, &warms)
+	w.tick(context.Background())
+	expire(t, home)
+	recordStandby(t, home, opencode.StandbyState{PID: 1 << 30, URL: "http://127.0.0.1:1", Password: "pw", Supervisor: 999, Provider: "acme"})
+	w.tick(context.Background())
+	if w.warmingSince.IsZero() {
+		t.Fatal("retiring an earlier run's standby forgot this loop's warm in flight")
+	}
+	w.tick(context.Background())
+	if w.idle {
+		t.Fatal("went idle with its own warm still in flight")
+	}
+}
+
 // A board started inside the restart grace keeps looking for a standby an
 // earlier run's warm may yet record, rather than going idle at once.
 func TestStandbyWarmerQuietRestartWaitsOutGrace(t *testing.T) {

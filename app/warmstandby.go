@@ -151,9 +151,13 @@ func (w *standbyWarmer) quiet(ctx context.Context, now time.Time) {
 	if w.idle {
 		return
 	}
-	if opencode.RetireIdleStandby(ctx, w.dir) {
-		logging.Info("retired an OpenCode standby: no session has wanted one lately", "provider", w.provider, "window", opencode.StandbyDemandWindow)
-		w.warmingSince = time.Time{}
+	if retired, ok := opencode.RetireIdleStandby(ctx, w.dir); ok {
+		logging.Info("retired an OpenCode standby: no session has wanted one lately", "provider", retired.Provider, "window", opencode.StandbyDemandWindow)
+		// Only this loop's own warm is done with: one an earlier run left
+		// can be retired while this loop's is still on its way.
+		if retired.Supervisor == w.warming {
+			w.warmingSince = time.Time{}
+		}
 		return
 	}
 	if !w.warmingSince.IsZero() && !opencode.StandbyClaimedFrom(w.dir, w.warming) && now.Sub(w.warmingSince) < time.Minute {

@@ -52,7 +52,7 @@ func TestRetireIdleStandby(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	if RetireIdleStandby(ctx, home) {
+	if _, ok := RetireIdleStandby(ctx, home); ok {
 		t.Fatal("retired a standby none recorded")
 	}
 
@@ -64,8 +64,8 @@ func TestRetireIdleStandby(t *testing.T) {
 		st, ok = StandbyStateAt(home)
 		return ok
 	})
-	if !RetireIdleStandby(ctx, home) {
-		t.Fatal("a recorded standby was not retired")
+	if retired, ok := RetireIdleStandby(ctx, home); !ok || retired.PID != st.PID {
+		t.Fatalf("retired %+v, %v; want the recorded standby", retired.PID, ok)
 	}
 	select {
 	case err := <-done:
@@ -85,7 +85,7 @@ func TestRetireIdleStandby(t *testing.T) {
 	// A record whose server has gone is only forgotten.
 	dead := StandbyState{PID: 1 << 30, URL: "http://127.0.0.1:1", Password: "pw", Provider: "acme"}
 	writeState(t, home, dead)
-	if !RetireIdleStandby(ctx, home) {
+	if _, ok := RetireIdleStandby(ctx, home); !ok {
 		t.Fatal("a dead standby's record was not reported")
 	}
 	if _, ok := StandbyStateAt(home); ok {

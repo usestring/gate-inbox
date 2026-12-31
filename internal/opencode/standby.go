@@ -137,19 +137,19 @@ func StandbyWanted(home string, window time.Duration, now time.Time) bool {
 // RetireIdleStandby ends the unclaimed standby recorded in home, when one
 // is: a warmer with no demand left for it. A recorded server that is no
 // longer running is only forgotten. A claimed standby is not recorded
-// any more, so the session on it keeps it. It reports whether one was
-// recorded, which is the only case that costs more than a missing file.
-func RetireIdleStandby(ctx context.Context, home string) bool {
+// any more, so the session on it keeps it. It returns the standby it
+// found, if any: only a recorded one costs more than a missing file.
+func RetireIdleStandby(ctx context.Context, home string) (StandbyState, bool) {
 	st, ok := StandbyStateAt(home)
 	if !ok {
-		return false
+		return StandbyState{}, false
 	}
 	if st.Alive(ctx) {
 		RetireStandby(home, st.PID)
 	} else {
 		RemoveStandby(home, st.PID)
 	}
-	return true
+	return st, true
 }
 
 // StandbyClaimedFrom reports whether the last standby claimed was the

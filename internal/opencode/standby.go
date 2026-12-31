@@ -16,11 +16,18 @@ package opencode
 // says so by omitting --standby), and neither does a profile-restricted
 // or skip-permissions launch, whose server config a warmed generic
 // server cannot carry.
+//
+// The board warms one only while such launches are happening: each one
+// touches a demand marker (TouchStandbyDemand), and a board that has
+// seen none for StandbyDemandWindow warms nothing and retires what it
+// had warmed. The first launch after a quiet spell cold-starts.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -91,6 +98,58 @@ func standbyClaimedPath(home string, pid int) string {
 // one claimed and ended there) from a warm that failed.
 func standbyLastClaimPath(home string) string {
 	return filepath.Join(home, "opencode-standby.last-claim")
+}
+
+// StandbyDemandWindow is how long one launch that could claim a standby
+// keeps the board warming them. A launch after it has passed
+// cold-starts, and its touch opens the window again.
+const StandbyDemandWindow = 3 * time.Hour
+
+// standbyDemandPath is the marker whose modification time is the last
+// launch that could have claimed a standby. Only its time is read, so
+// the warmer's check is one stat.
+func standbyDemandPath(home string) string {
+	return filepath.Join(home, "opencode-standby.demand")
+}
+
+// TouchStandbyDemand records a launch that could claim a standby, whether
+// or not one is ready for it, so the warmer keeps one ready for the next.
+// It is the launch's own pane that calls it, so every path that starts
+// or revives such a session counts.
+func TouchStandbyDemand(home string) error {
+	path := standbyDemandPath(home)
+	now := time.Now()
+	err := os.Chtimes(path, now, now)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = writeWhole(path, nil, 0o600)
+	}
+	return err
+}
+
+// StandbyWanted reports whether a launch that could claim a standby has
+// happened within window of now: one stat of the demand marker, and no
+// marker is no demand.
+func StandbyWanted(home string, window time.Duration, now time.Time) bool {
+	info, err := os.Stat(standbyDemandPath(home))
+	return err == nil && now.Sub(info.ModTime()) < window
+}
+
+// RetireIdleStandby ends the unclaimed standby recorded in home, when one
+// is: a warmer with no demand left for it. A recorded server that is no
+// longer running is only forgotten. A claimed standby is not recorded
+// any more, so the session on it keeps it. It reports whether one was
+// recorded, which is the only case that costs more than a missing file.
+func RetireIdleStandby(ctx context.Context, home string) bool {
+	st, ok := StandbyStateAt(home)
+	if !ok {
+		return false
+	}
+	if st.Alive(ctx) {
+		RetireStandby(home, st.PID)
+	} else {
+		RemoveStandby(home, st.PID)
+	}
+	return true
 }
 
 // StandbyClaimedFrom reports whether the last standby claimed was the

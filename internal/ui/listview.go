@@ -1258,6 +1258,8 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 		nameStyle = selectedNameStyle
 	}
 	name := m.displayName(sess)
+	fullName := name
+	arrowTookMeta := false
 	head := pad + guides + m.railWorkFold(sess) + dot + " " + nameStyle.Render(name)
 	// Where an extension's badge that asks to follow the name goes in, and
 	// where the name starts, so a compact row can cut it in place.
@@ -1406,6 +1408,7 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 				styled := nameStyle.Render(cut)
 				head = head[:nameStart] + styled + head[nameEnd:]
 				nameEnd = nameStart + len(styled)
+				name = cut
 			}
 		}
 		if !fits(meta) {
@@ -1431,9 +1434,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	// because they have their spare cells in different places. A one-line row
 	// sets the meta hard against the right edge, so the badge goes left, with
 	// the name -- and there it competes with the name, and the name wins. A
-	// row whose name already fills the line wears no badge rather than a
-	// truncated name; the fold arrow beside the name still says there is
-	// work, so all that is lost is the count.
+	// row whose name already fills the line wears no count rather than a
+	// truncated name; the work's fold arrow ahead of the name still says
+	// there is work, so all that is lost is the count. The child fold arrow
+	// is the exception: it is the only sign a folded fan-out has, so the name
+	// gives up the arrow's cells rather than the row losing it.
 	//
 	// A comfortable row already puts the meta on its own line at a fixed
 	// indent, so nothing there was ever out of column and the badge has no
@@ -1441,17 +1446,63 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	// where the long names are, and on a forty-column rail moving the badge
 	// up there cost the row its count for no alignment gained. So it stays on
 	// the meta line and follows the age instead of interrupting it.
-	childRoom := width - textfmt.Width(indent) - textfmt.Width(meta)
-	if !m.stackedRows() {
-		childRoom = width - railGutter - textfmt.Width(head) - 2 - textfmt.Width(meta)
+	//
+	// The arrow is the one part of it that never gives way (see childBadge).
+	// Where the line has no cells left for it, the name gives up the cells it
+	// needs: never more of it than the arrow's own width beyond what the
+	// row's edge was already cutting off. A stacked row whose meta line is
+	// full moves the arrow up beside the name.
+	cutName := func(over int) {
+		keep := textfmt.Width(name) - over
+		if over <= 0 || keep < 1 {
+			return
+		}
+		cut := textfmt.TruncateWidth(name, keep, "…")
+		// A name the phone row cut in the middle is cut there again, from
+		// the whole name, so it keeps both ends. See compactrow.go.
+		if name != fullName {
+			if mid, ok := middleCutName(fullName, keep); ok {
+				cut = mid
+			}
+		}
+		styled := nameStyle.Render(cut)
+		head = head[:nameStart] + styled + head[nameEnd:]
+		nameEnd = nameStart + len(styled)
+		name = cut
 	}
-	child := m.childBadge(sess.ID, childRoom)
-
 	// A folded parent must not be the only place in the program where a
 	// fan-out is invisible.
 	if m.stackedRows() {
-		meta += child
+		child, short := m.childBadge(sess.ID, width-textfmt.Width(indent)-textfmt.Width(meta))
+		if short == 0 {
+			meta += child
+		} else {
+			cutName(textfmt.Width(head) + textfmt.Width(child) - (width - railGutter))
+			head += child
+		}
 	} else {
+		// Short, the arrow is drawn anyway. The name gives up the arrow's
+		// cells and the meta stays, as on a phone row whose name was already
+		// cut to keep its state word, while the name keeps most of itself.
+		// Otherwise the meta goes, as it does beside any name too long for
+		// the row, and the name is cut only by what the line cannot hold.
+		// The cells the meta leaves are the arrow's, not the summary's.
+		child, short := m.childBadge(sess.ID, width-railGutter-textfmt.Width(head)-2-textfmt.Width(meta))
+		if short > 0 {
+			over := textfmt.Width(head) + textfmt.Width(child) - (width - railGutter)
+			withMeta := over + 2 + textfmt.Width(meta)
+			// A compact row cuts a long name and keeps its age either way
+			// (the last pass below), so there the name only has to keep
+			// enough to find the row by.
+			keep := textfmt.Width(name) - withMeta
+			if keep >= minArrowName && (keep*2 >= textfmt.Width(name) || compact && over > 0) {
+				cutName(withMeta)
+			} else {
+				meta = ""
+				arrowTookMeta = true
+				cutName(over)
+			}
+		}
 		head += child
 	}
 
@@ -1493,7 +1544,7 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	}
 	// A compact row's summary needs room to say something: a prompt cut to
 	// eight cells is noise beside the name.
-	if !glyphOnly && (!compact || !m.phoneKeys() || summaryRoom >= minCompactSummary) {
+	if !glyphOnly && !arrowTookMeta && (!compact || !m.phoneKeys() || summaryRoom >= minCompactSummary) {
 		head += m.summaryTag(sess, summaryRoom, metaText)
 	}
 
@@ -1513,6 +1564,11 @@ func (m *Model) renderSessionEntry(entry treeRow, selected bool, width int, pad,
 	}
 	return m.paints().paint(rowColumns(head, meta, width-railGutter), width, bg)
 }
+
+// minArrowName is the fewest cells of a name a one-line row keeps beside the
+// child fold arrow and the meta. Shorter, the meta goes instead: a name cut
+// to a few letters no longer finds the row.
+const minArrowName = 8
 
 // minSummary is the fewest cells of a summary worth drawing: any shorter and
 // the row wears a word or two that says less than the name beside it.
@@ -1585,6 +1641,19 @@ func (m *Model) renderArtifactEntry(entry treeRow, selected bool, width int, pad
 	if selected {
 		nameStyle = selectedLabelStyle
 		metaText = mutedText
+	}
+	// The "N more" row says as much about opening it as leaves its count
+	// whole: every key that does on a wide rail, the first alone on a narrow
+	// one. Below that it keeps the count and lets the edge cut the key.
+	if len(art.moreDetails) > 0 {
+		for _, detail := range art.moreDetails {
+			if textfmt.Width(guides)+2+textfmt.Width(art.label)+2+textfmt.Width(detail) <= width-railGutter {
+				shown := *art
+				shown.detail = detail
+				art = &shown
+				break
+			}
+		}
 	}
 	room := width - railGutter - textfmt.Width(guides) - 2 - textfmt.Width(art.detail) - 2
 	// A compact rail always takes the short form: the repository is the same

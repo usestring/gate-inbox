@@ -163,8 +163,8 @@ func TestChildFoldsSurviveThroughTheCollapsedSet(t *testing.T) {
 func TestChildBadgeCountsByStatus(t *testing.T) {
 	m := childModel(t)
 	got := m.childBadgeText("p1", 0)
-	want := childGlyph + "3 · " + statusGlyph(status.Working) + "1 " +
-		statusGlyph(status.Waiting) + "1 " + statusGlyph(status.Finished) + "1"
+	want := childGlyph + "3 · 1" + statusGlyph(status.Working) + " 1" +
+		statusGlyph(status.Waiting) + " 1" + statusGlyph(status.Finished)
 	if got != want {
 		t.Fatalf("childBadgeText = %q, want %q", got, want)
 	}
@@ -199,19 +199,25 @@ func TestTheBadgeGivesWayToTheRowsItSummarises(t *testing.T) {
 	m := childModel(t)
 	m.setChildrenFolded("p1", false)
 	m.rebuildRows()
-	if m.childBadge("p1", 80) != "" {
-		t.Fatal("badge stayed on an unfolded parent, duplicating the rows under it")
+	if got, _ := m.childBadge("p1", 80); ansi.Strip(got) != badgeGap+"▾" {
+		t.Fatalf("badge on an unfolded parent = %q, want the ▾ alone: the rows under it are the count", ansi.Strip(got))
 	}
 	m.archivedChildren = map[string]int{"p1": 2}
-	if m.childBadge("p1", 80) == "" {
-		t.Fatal("badge went away while it still had archived children to report")
+	if got, _ := m.childBadge("p1", 80); !strings.Contains(got, "(+2 done)") {
+		t.Fatalf("badge = %q, want it to still report the archived children", got)
 	}
 }
 
-func TestChildBadgeGivesWayWhenTheRowHasNoRoom(t *testing.T) {
+// With no room the count goes, and the arrow is drawn anyway: it reports
+// the cells it is short, which the row takes back from the name.
+func TestChildBadgeKeepsItsArrowWhenTheRowHasNoRoom(t *testing.T) {
 	m := childModel(t)
-	if m.childBadge("p1", 2) != "" {
-		t.Fatal("badge drew into a row that had no room for it")
+	got, short := m.childBadge("p1", 2)
+	if ansi.Strip(got) != badgeGap+"▸" {
+		t.Fatalf("badge with no room = %q, want the arrow alone", ansi.Strip(got))
+	}
+	if short != 1 {
+		t.Fatalf("short = %d, want 1: the arrow takes three cells and the row had two", short)
 	}
 }
 
@@ -311,7 +317,7 @@ func TestTriageFoldsAQuietFanOut(t *testing.T) {
 	if got := joined(rowIDs(m)); got != "s9,p1" {
 		t.Fatalf("rows = %q, want the parent and the unrelated session only", got)
 	}
-	if m.childBadge("p1", 80) == "" {
+	if got, _ := m.childBadge("p1", 80); !strings.Contains(got, childGlyph) {
 		t.Fatal("a folded triage parent carried no badge, so its fan-out was invisible")
 	}
 }
@@ -437,7 +443,8 @@ func TestChildBadgeDegradesToTheCountBeforeItIsDropped(t *testing.T) {
 	m := childModel(t)
 	full := m.childBadgeText("p1", 0)
 	room := lipgloss.Width(full) - 1 + lipgloss.Width(badgeGap+"▸ ")
-	got := ansi.Strip(m.childBadge("p1", room))
+	badge, _ := m.childBadge("p1", room)
+	got := ansi.Strip(badge)
 	want := badgeGap + "▸ " + childGlyph + "3"
 	if got != want {
 		t.Fatalf("childBadge at %d cells = %q, want the bare count %q", room, got, want)
@@ -448,7 +455,8 @@ func TestChildBadgeDegradesToTheCountBeforeItIsDropped(t *testing.T) {
 func TestChildBadgeKeepsTheCountAtItsNarrowest(t *testing.T) {
 	m := childModel(t)
 	want := badgeGap + "▸ " + childGlyph + "3"
-	got := ansi.Strip(m.childBadge("p1", lipgloss.Width(want)))
+	badge, _ := m.childBadge("p1", lipgloss.Width(want))
+	got := ansi.Strip(badge)
 	if got != want {
 		t.Fatalf("childBadge at its narrowest = %q, want %q", got, want)
 	}
@@ -458,7 +466,8 @@ func TestChildBadgeKeepsTheCountAtItsNarrowest(t *testing.T) {
 // before it ran straight into the arrow: "40s↳1".
 func TestChildBadgeWearsTheBadgeGap(t *testing.T) {
 	m := childModel(t)
-	got := ansi.Strip(m.childBadge("p1", 80))
+	badge, _ := m.childBadge("p1", 80)
+	got := ansi.Strip(badge)
 	if !strings.HasPrefix(got, badgeGap) {
 		t.Fatalf("childBadge = %q, want it to open with the badge gap", got)
 	}
@@ -552,5 +561,62 @@ func TestFoldAllIsOnAKeyInTheList(t *testing.T) {
 	}
 	if got := joined(press()); got != "parent01" {
 		t.Fatalf("F again left rows = %q, want the fan-out folded back", got)
+	}
+}
+
+// A parent with folded children shows its arrow at every rail width and in
+// both densities, however long its name: the count and the meta give way
+// first, then the name gives up the arrow's cells. Without the arrow a fan-out
+// is invisible and nothing on screen says it can be opened.
+func TestAFoldedParentKeepsItsArrowAtEveryWidth(t *testing.T) {
+	for _, stacked := range []bool{false, true} {
+		m := childModel(t)
+		m.comfortableRows = stacked
+		m.sessions[0].Name = "a-parent-session-whose-name-runs-far-past-any-rail"
+		m.rebuildRows()
+		var entry treeRow
+		for _, row := range m.rows {
+			if row.isSession() && row.sess.ID == "p1" {
+				entry = row
+			}
+		}
+		for width := 20; width <= 120; width += 4 {
+			got := ansi.Strip(m.renderTreeRow(entry, false, width, 0, panelHex()))
+			if !strings.Contains(got, "▸") {
+				t.Errorf("stacked=%v width %d: no ▸ on the parent row %q", stacked, width, got)
+			}
+			for _, line := range strings.Split(got, "\n") {
+				if w := ansi.StringWidth(line); w > width {
+					t.Errorf("stacked=%v width %d: a line is %d cells wide: %q", stacked, width, w, line)
+				}
+			}
+		}
+	}
+}
+
+// No status glyph is drawn straight against a digit. The shapes some fonts
+// lack come from a fallback face that fills the cell to its edges, so the
+// count goes first and a space follows each glyph: "3◐ 1◆", never "◐3".
+func TestChildBadgeNeverSetsAMarkAgainstADigit(t *testing.T) {
+	m := childModel(t)
+	before := currentGlyphs
+	t.Cleanup(func() { currentGlyphs = before })
+	for _, set := range []string{"shapes", "emoji"} {
+		applyGlyphSet(set)
+		for _, text := range m.childBadgeLadder("p1") {
+			for _, st := range []string{status.Working, status.Waiting, status.Finished, status.Idle} {
+				glyph := statusGlyph(st)
+				if glyph == "" {
+					continue
+				}
+				i := strings.Index(text, glyph)
+				if i < 0 {
+					continue
+				}
+				if rest := text[i+len(glyph):]; rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+					t.Errorf("glyphs=%s: %q sets %q against a digit", set, text, glyph)
+				}
+			}
+		}
 	}
 }

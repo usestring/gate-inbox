@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,7 +226,7 @@ func TestSmartTriageDoesNotLiftAWorkingParentOnAChildsFinish(t *testing.T) {
 		smartSess("done-young", status.Finished, 20*time.Minute),
 	)
 	assertRail(t, m, "done-young", "done-old", "lead")
-	if m.childBadge("lead", 80) == "" {
+	if badge, _ := m.childBadge("lead", 80); !strings.Contains(badge, childGlyph) {
 		t.Fatal("the folded child was not reported on its parent's row")
 	}
 }

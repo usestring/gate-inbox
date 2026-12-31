@@ -237,6 +237,9 @@ func (m *Model) childBadgeForm(parentID string, archived int, statuses, done boo
 		return ""
 	}
 	var b strings.Builder
+	// ↳ may lead its count: it is in Unicode's Arrows block, which Ghostty
+	// fits inside one cell when a digit follows, and its ink sits well inside
+	// that cell in every face measured.
 	fmt.Fprintf(&b, "%s%d", childGlyph, live)
 	if statuses {
 		first := true
@@ -251,7 +254,13 @@ func (m *Model) childBadgeForm(parentID string, archived int, statuses, done boo
 			} else {
 				b.WriteString(" ")
 			}
-			fmt.Fprintf(&b, "%s%d", statusGlyph(st), n)
+			// Count first, so a blank cell follows every glyph. The circles
+			// are Geometric Shapes, which Ghostty does not fit to the cell:
+			// drawn from a fallback face they fill it edge to edge, a little
+			// past it in some faces, so a digit set right after one reads as
+			// touching it. A digit keeps more blank on its right than on its
+			// left, so "3◐ 2◆" spaces better and is no wider.
+			fmt.Fprintf(&b, "%d%s", n, statusGlyph(st))
 		}
 	}
 	if done && archived > 0 {
@@ -293,29 +302,46 @@ func (m *Model) childBadgeLadder(parentID string) []string {
 // wears the same two-cell gap every other badge on the row does -- without
 // it the badge before it ran straight into the arrow. The fold glyph comes
 // first, so a fan-out says how to open it beside how big it is.
-func (m *Model) childBadge(parentID string, room int) string {
-	if !m.childCountsWorth(parentID) {
-		return ""
+//
+// The arrow is never what gives way. It is the only sign on the row that
+// there is something to unfold, so the count and its breakdown go first, and
+// below that the arrow is drawn anyway. short is how many cells past room it
+// takes then, which the caller wins back from the name: a row whose name
+// filled the line used to lose the arrow with the count, and a parent with
+// eight children read as a session with none.
+func (m *Model) childBadge(parentID string, room int) (badge string, short int) {
+	glyph := m.childFoldGlyph(parentID)
+	worth := m.childCountsWorth(parentID)
+	if glyph == "" && !worth {
+		return "", 0
 	}
 	prefix := badgeGap
-	if glyph := m.childFoldGlyph(parentID); glyph != "" {
-		prefix += glyph + " "
+	if glyph != "" {
+		prefix += glyph
 	}
-	if room < lipgloss.Width(prefix)+1 {
-		return ""
-	}
-	inner := room - lipgloss.Width(prefix)
-	for _, text := range m.childBadgeLadder(parentID) {
-		if lipgloss.Width(text) <= inner {
-			return prefix + subtleText(text)
+	if worth {
+		inner := room - lipgloss.Width(prefix) - 1
+		if glyph == "" {
+			inner = room - lipgloss.Width(prefix)
+		}
+		for _, text := range m.childBadgeLadder(parentID) {
+			if inner > 0 && lipgloss.Width(text) <= inner {
+				if glyph != "" {
+					return prefix + " " + subtleText(text), 0
+				}
+				return prefix + subtleText(text), 0
+			}
 		}
 	}
-	return ""
+	if glyph == "" {
+		return "", 0
+	}
+	return prefix, max(lipgloss.Width(prefix)-room, 0)
 }
 
-// childCountsWorth keeps the badge off a row whose children are already
+// childCountsWorth keeps the count off a row whose children are already
 // drawn under it: the rows are the summary then, and a count of what the eye
-// can see is noise.
+// can see is noise. The ▾ stays, so the row still says it folds.
 func (m *Model) childCountsWorth(parentID string) bool {
 	if m.childrenShown(parentID) {
 		return m.archivedChildren[parentID] > 0

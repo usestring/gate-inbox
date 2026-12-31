@@ -584,9 +584,12 @@ type workRow struct {
 	// more is set on the one row the rail draws in place of a session's
 	// tail: how many rows it stands for. Such a row names nothing, and W
 	// puts the rows it stands for back on the rail.
-	more  int
-	kind  string
-	label string
+	more int
+	// moreDetails is that row's detail at each width, widest first; detail
+	// holds the narrowest. See moreRowDetails.
+	moreDetails []string
+	kind        string
+	label       string
 	// short is the label with everything but the identity dropped, for a card
 	// too narrow to hold the repository. A truncated "example-org/sample-repo…"
 	// loses the number, which is the only part that names the pull request.
@@ -1003,19 +1006,44 @@ func (m *Model) artifactRows(sess store.Session, depth int) []treeRow {
 }
 
 // moreRow is the rail's last row under a session with more work than the
-// cap: how many rows it stands for, and the key that puts them back -- read
-// off the key map, because that key is rebindable and a row naming the
-// default would send a reader to a key their board no longer answers.
+// cap: how many rows it stands for, and the keys that put them back -- read
+// off the key map, because those keys are rebindable and a row naming the
+// defaults would send a reader to a key their board no longer answers.
 func (m *Model) moreRow(hidden int) workRow {
-	detail := "↵ shows all"
-	if key := m.tightCap(keymap.ContextList, keymap.ShowAllWork); key != "" {
-		detail = key + " shows all"
-	}
+	details := m.moreRowDetails()
 	return workRow{
 		more: hidden, glyph: "…", stateHint: colorIdle,
 		label: strconv.Itoa(hidden) + " more", short: strconv.Itoa(hidden) + " more",
-		detail: detail,
+		detail: details[len(details)-1], moreDetails: details,
 	}
+}
+
+// moreRowDetails is what the "N more" row says about opening it, widest
+// first: every key that does, then the first of them alone. The renderer
+// takes the widest that leaves the count whole. The keys are the ones
+// artifactRowAction and handleKey answer on the row: show-all when it is
+// bound, ↵, the step-in arrow for the rail's side, and space while space
+// means nothing else on the list.
+func (m *Model) moreRowDetails() []string {
+	var keys []string
+	for _, action := range []keymap.Action{keymap.ShowAllWork, keymap.Open, keymap.StepIn} {
+		if key := m.tightCap(keymap.ContextList, action); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if _, bound := m.km().Action(keymap.ContextList, " "); !bound {
+		if _, bound := m.km().Action(keymap.ContextList, "space"); !bound {
+			keys = append(keys, "space")
+		}
+	}
+	if len(keys) == 0 {
+		return []string{"show all"}
+	}
+	details := []string{strings.Join(keys, " ") + " show all"}
+	if len(keys) > 1 {
+		details = append(details, keys[0]+" shows all")
+	}
+	return append(details, keys[0])
 }
 
 // toggleShowAllWork lifts the rail's cap, or puts it back. It is the whole

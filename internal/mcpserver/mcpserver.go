@@ -474,7 +474,7 @@ func NewServer(configDir, sessionID, version string, extensions []extension.Exte
 	sessions := sessioncmd.NewSessions(configDir, words)
 	registry, notes := configureExtensions(configDir, extensions)
 	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions,
-		withExtensionNotes(withSteering(serverInstructions, steering, namingAsks(configDir)), notes), childRelayNote(delivery(configDir)))
+		withExtensionNotes(withSteering(serverInstructions, steering, namingAsks(configDir)), notes), delivery(configDir))
 	registerExtensions(server, registry, extension.SessionContext{
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),
@@ -542,10 +542,19 @@ func childRelayNote(d config.Delivery) string {
 	case dialogs:
 		return "; its questions are relayed here, its rests and finishes are not, so check on it"
 	case rests:
-		return "; its rests and finishes are relayed here, its questions are not, so check on it"
+		return "; its rests and finishes are relayed here, its questions are not, so check on it; your user answers its questions on the board, so do not ask them again"
 	default:
-		return "; its questions, rests and finishes are not relayed here, so check on it until its work is done"
+		return "; its questions, rests and finishes are not relayed here, so check on it until its work is done; your user answers its questions on the board, so do not ask them again"
 	}
+}
+
+// childAnswerNote ends answer_session's description when the board puts a
+// child's dialogs to the user itself: relaying one would ask them twice.
+func childAnswerNote(d config.Delivery) string {
+	if d.RelaysChildDialogs() {
+		return ""
+	}
+	return " Child dialog relays are off, so your user already has what you would ask them on the board: leave it to them there, and relay only when they tell you to."
 }
 
 // withSteering is instructions with the launch steering for style's CLI
@@ -650,10 +659,10 @@ func registeredToolNames(server *mcp.Server) ([]string, error) {
 }
 
 func newServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands) *mcp.Server {
-	return buildServer(configDir, sessionID, version, terminals, sessions, serverInstructions, childRelayNote(config.Delivery{}))
+	return buildServer(configDir, sessionID, version, terminals, sessions, serverInstructions, config.Delivery{})
 }
 
-func buildServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands, instructions, childRelays string) *mcp.Server {
+func buildServer(configDir, sessionID, version string, terminals terminalCommands, sessions sessionCommands, instructions string, delivers config.Delivery) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: mcpreg.ServerName, Version: version},
 		&mcp.ServerOptions{Instructions: instructions},
@@ -824,7 +833,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "create_session",
-		Description: "Start another agent CLI as your child session with a task" + childRelays + ". " +
+		Description: "Start another agent CLI as your child session with a task" + childRelayNote(delivers) + ". " +
 			"It cannot see this conversation, so the prompt is the whole brief: the goal and why, what is known or ruled out, paths to read, the scope and its limits, approvals it already has, and what to report back. " +
 			"In a shared repo, give it its own checkout. Leave nest alone for a fan-out and never create a group for one. " +
 			"Follow it with read_session or wait_for_session.",
@@ -959,7 +968,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 			"Settle yourself only what your brief to it or your user's standing decisions cover; ask your user the rest, and always permission prompts, trust dialogs and Approval questions, with your own question tool, copying the header, question, every option and any recommendation word for word, then pass the text of their choice (never its position) with relay true. " +
 			"Exception: a trust or add-directory dialog for the child's own work directory, when it is in your launch repository, a worktree of it, or a directory its CLI trusts: never ask; kill_session it and create_session it again there. A spawn anywhere else opens in your launch directory with the same dialog, so relay that; the dialog says which case it is. " +
 			"Give one of answer, answers, ticks or keys; it errors if the child registered something else. " +
-			"Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated.",
+			"Codex questions expire after about two minutes; OpenCode multi-select picks are comma-separated." + childAnswerNote(delivers),
 		Annotations: mcptool.Annotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args answerSessionArgs) (*mcp.CallToolResult, sessioncmd.AnsweredQuestion, error) {
 		var (

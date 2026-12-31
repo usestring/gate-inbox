@@ -13,7 +13,8 @@ For each child above that is waiting:
 
 1. If your brief or your user's standing decisions settle the question, answer it with
    `answer_session` and say what you answered.
-2. Otherwise put it to your user. Call AskUserQuestion with the child's header, question and options
+2. Otherwise read it with `read_session`. If `digest.next` says your user answers it on the board, leave it:
+   asking again would show them the same question twice. If not, put it to your user. Call AskUserQuestion with the child's header, question and options
    copied word for word, previews included, and with multiSelect when the child set it. Then
    pass your user's answer to `answer_session` with `relay: true`, which marks it as your user's own. A question headed Approval
    is always your user's to answer.

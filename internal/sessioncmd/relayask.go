@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/convo"
 	"github.com/usestring/gate-inbox/internal/dialog"
 	"github.com/usestring/gate-inbox/internal/relayask"
@@ -48,6 +49,22 @@ func (s *Sessions) relayAskOn(target store.Session, parentTool, raw string) *Rel
 		about.Description = convo.PendingToolDescription(path)
 	}
 	return relayask.ForScreen(screen, about)
+}
+
+// operatorAnswers reports whether target's dialog is one caller's user already
+// has in front of them on the board. With child dialog relays off the board
+// queues a child's dialog for the user itself, so a parent that relayed it too
+// would ask them the same question twice.
+func operatorAnswers(d config.Delivery, caller, target store.Session) bool {
+	return !d.RelaysChildDialogs() && caller.ID != "" && target.ParentID == caller.ID
+}
+
+// operatorAnswersNext is what a parent does about such a dialog.
+func operatorAnswersNext(targetID string) string {
+	return "Your user has this dialog on the board and answers it there. Do not ask them the same question. " +
+		"If it is not an Approval question, permission prompt or trust dialog and your brief settles it, answer it " +
+		"with answer_session. Otherwise leave it and go on with other work; to wait for the child's result, call " +
+		"wait_for_session on " + targetID + " with until finished, idle, errored, hibernating and dead."
 }
 
 // Answer picks or types reply into the question dialog targetID is holding;
@@ -99,7 +116,7 @@ func (s *Sessions) nextCall(sessionID, targetID string, err error) error {
 		}
 		return wrapped(err, err.Error()+"\n\nUse read_session to check whether the native approval is live.")
 	}
-	return s.explainRefusal(r, target, caller.Tool, raw, err)
+	return s.explainRefusal(r, caller, target, raw, err)
 }
 
 // noDialogUp is the refusal of an answer to a session showing no dialog at
@@ -111,7 +128,8 @@ func noDialogUp(err error) bool {
 
 // explainRefusal is nextCall's rewrite of err, given the child's pane as it
 // stands now.
-func (s *Sessions) explainRefusal(r *runtime, target store.Session, parentTool, raw string, err error) error {
+func (s *Sessions) explainRefusal(r *runtime, caller, target store.Session, raw string, err error) error {
+	parentTool := caller.Tool
 	if next, onReview := s.submitPageNext(target, raw); onReview {
 		return wrapped(err, fmt.Sprintf("%v\n\n%s", err, next))
 	}
@@ -120,6 +138,10 @@ func (s *Sessions) explainRefusal(r *runtime, target store.Session, parentTool, 
 		ask = s.relayAskOn(target, parentTool, raw)
 	}
 	switch {
+	case ask != nil && !errors.Is(err, errRelayRefused) && operatorAnswers(r.cfg.Delivery, caller, target):
+		// A refused relay: true is left out: that parent is relaying on
+		// purpose, and still gets the input that does it.
+		return wrapped(err, fmt.Sprintf("session %s is on a dialog this did not answer. %s", target.ID, operatorAnswersNext(target.ID)))
 	case errors.Is(err, errRelayRefused) && strings.Contains(err.Error(), "your user answered \""):
 		// The user was asked and chose something else: the answer to key is
 		// theirs, not a new question.

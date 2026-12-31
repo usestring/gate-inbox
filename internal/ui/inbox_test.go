@@ -1201,13 +1201,14 @@ func missingMarkers(t *testing.T, m *Model, sessionID, visible string, markers [
 	return unseen(history+visible, missing)
 }
 
-// The envelope wraps at the pane width, and tmux wraps without inserting
-// anything, so the unwrapped text is the joined rows.
+// The envelope wraps at the pane width, and a capture drops the blanks at the
+// end of each row. Where a row wraps depends on the machine's prompt, so a
+// marker can lose the space it wrapped at: both sides compare without blanks.
 func unseen(pane string, markers []string) []string {
-	flat := strings.ReplaceAll(pane, "\n", "")
+	flat := strings.Join(strings.Fields(pane), "")
 	var missing []string
 	for _, marker := range markers {
-		if !strings.Contains(flat, marker) {
+		if !strings.Contains(flat, strings.Join(strings.Fields(marker), "")) {
 			missing = append(missing, marker)
 		}
 	}

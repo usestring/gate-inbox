@@ -181,6 +181,7 @@ type jevEvalScore struct {
 	Finished      float64              `json:"finished"`
 	SameGoal      float64              `json:"same_goal,omitempty"`
 	StatusReport  *search.StatusReport `json:"-"`
+	Excerpted     bool                 `json:"excerpted,omitempty"`
 	MissingChrome float64              `json:"missing_chrome"`
 	OK            bool                 `json:"ok"`
 	Millis        int64                `json:"ms"`
@@ -373,8 +374,10 @@ func TestJevFinishEval(t *testing.T) {
 				start := time.Now()
 				var verdict jevFinishVerdict
 				ok := true
+				excerpted := false
 				if j.v.Question == "current" {
 					input := jevFinishEvidence(j.c.Opening, j.c.msgs, j.v.Turns, j.v.Chars)
+					excerpted = input.excerpted
 					input.StatusReport = j.c.report
 					if input.InitialRequest != "" && len(input.Messages) > 0 {
 						verdict, ok = askJevFinish(ctx, classifier.JEV, jevHTTPClient, jevEndpoint, key, input)
@@ -392,7 +395,7 @@ func TestJevFinishEval(t *testing.T) {
 				mu.Lock()
 				scores = append(scores, jevEvalScore{jevEvalVariant: j.v, Case: j.c.ID, Class: j.c.Class, Source: j.c.Source,
 					SameGoal: verdict.SameGoal, Finished: verdict.Finished, MissingChrome: verdict.MissingChrome,
-					StatusReport: j.c.report, OK: ok, Millis: time.Since(start).Milliseconds()})
+					StatusReport: j.c.report, Excerpted: excerpted, OK: ok, Millis: time.Since(start).Milliseconds()})
 				mu.Unlock()
 			}
 		}()
@@ -464,11 +467,11 @@ func jevEvalReport(variants []jevEvalVariant, scores []jevEvalScore) string {
 				if v.Question != "current" {
 					verdict.SameGoal = 1
 				}
-				var report *search.StatusReport
+				var input jevFinishInput
 				if v.Question == "current" {
-					report = s.StatusReport
+					input.StatusReport, input.excerpted = s.StatusReport, s.Excerpted
 				}
-				if verdict.decide(report, threshold) == jevFinishDone {
+				if verdict.decide(input, threshold) == jevFinishDone {
 					flagged[label]++
 				}
 			}

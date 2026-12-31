@@ -22,8 +22,13 @@ import (
 )
 
 const (
-	jevFinishBandLow      = 0.20
-	jevFinishBandHigh     = 0.80
+	jevFinishBandLow  = 0.20
+	jevFinishBandHigh = 0.80
+	// jevFinishMessages, jevFinishMessageChars and jevFinishOpeningChars
+	// bound what one call reads, at most about 12,000 characters. The turn
+	// count and length were picked with TestJevFinishEval. An opening or
+	// latest request past its bound goes as an excerpt within the same bound
+	// (see jevFinishExcerpt), so a long session costs no more than another.
 	jevFinishMessages     = 4
 	jevFinishMessageChars = 1500
 	jevFinishOpeningChars = 6000
@@ -46,6 +51,11 @@ const (
 		"An unrelated success, a bare claim of completion, an unresolved blocker, a required next step, or an unanswered request means no. " +
 		"Do not assume missing work happened between the initial request and the latest messages. Optional follow-ups and review are fine " +
 		"if the requested deliverable is already complete. If a merge or verification was requested, a PR awaiting that step is unfinished."
+	// jevFinishOmitted marks where jevFinishExcerpt left text out.
+	jevFinishOmitted       = "\n[… %d characters omitted by Gate Inbox …]\n"
+	jevFinishExcerptedNote = "Some text was too long and is shown as an excerpt: each \"characters omitted by Gate Inbox\" marker stands for " +
+		"text you have not seen. A required part of the request, or a later request, may be in an omitted part, so you cannot confirm " +
+		"that it was fulfilled: unless the visible messages show every part of the request delivered, answer no."
 	jevMissingChromeQuestion = "Did the agent stop, or fail to do what was asked, because it had no Chrome browser control: " +
 		"the Claude in Chrome tools (mcp__claude-in-chrome__*) were missing or unavailable, the browser extension was not " +
 		"connected, or it said the session must be started with --chrome?"
@@ -85,6 +95,11 @@ type jevFinishInput struct {
 	InitialRequest string               `json:"initial_request"`
 	Messages       []suggestMessage     `json:"messages"`
 	StatusReport   *search.StatusReport `json:"status_report,omitempty"`
+	// excerpted is whether the opening or the latest request was cut to an
+	// excerpt. The classifier then cannot have read every required part of
+	// the request, so the verdict may prompt the session but never call it
+	// done (see jevFinishVerdict.decide and closeoutTier).
+	excerpted bool
 }
 
 type jevFinishVerdict struct {
@@ -247,20 +262,24 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 	}
 }
 
+// jevFinishEvidence builds one call's input. A partial opening or latest
+// request can omit required work and turn an incomplete result into a match,
+// so one past its bound goes as an excerpt that keeps its start and end, and
+// the input is marked excerpted: the verdict can then still prompt the
+// session, which reads its whole transcript, but cannot call it done.
 func jevFinishEvidence(opening string, messages []search.Message, turns, chars int) jevFinishInput {
 	rawOpening := opening
 	if !band.Has(strings.TrimSpace(opening)) {
 		opening = launch.TypedPrompt(opening)
 	}
-	// A partial opening can omit required work and turn an incomplete
-	// result into a match. Wait for an opening the classifier can read whole.
 	switch strings.ToLower(strings.TrimSpace(opening)) {
 	case "", "continue", "keep going", "resume", "[image]":
 		return jevFinishInput{}
 	}
-	if utf8.RuneCountInString(opening) > jevFinishOpeningChars || isJevFinishProbe(opening) {
+	if isJevFinishProbe(opening) {
 		return jevFinishInput{}
 	}
+	opening, excerpted := jevFinishExcerpt(opening, jevFinishOpeningChars)
 
 	var work []search.Message
 	probe := false
@@ -275,40 +294,82 @@ func jevFinishEvidence(opening string, messages []search.Message, turns, chars i
 	if len(work) == 0 || work[len(work)-1].Role != "assistant" {
 		return jevFinishInput{}
 	}
-	recent := jevFinishTurns(work, turns, chars)
+	latest := -1
+	for i := len(work) - 1; i >= 0; i-- {
+		if work[i].Role == "user" {
+			latest = i
+			break
+		}
+	}
+	// The latest request, unless it is the opening itself, goes as an
+	// excerpt rather than cut short: its end is often the step still open.
+	request := ""
+	if latest >= 0 && work[latest].Text != rawOpening {
+		var cut bool
+		request, cut = jevFinishExcerpt(work[latest].Text, chars)
+		excerpted = excerpted || cut
+	} else {
+		latest = -1
+	}
+	recent, inWindow := jevFinishTurnsWith(work, turns, func(i int, text string) string {
+		if i == latest {
+			return request
+		}
+		return boundedText(text, chars)
+	}, latest)
 	// A string of assistant updates can push the most recent task switch
 	// out of the window. Keep that request with its result.
-	for i := len(work) - 1; i >= 0; i-- {
-		if work[i].Role != "user" {
-			continue
-		}
-		if work[i].Text != rawOpening {
-			text := strings.TrimSpace(work[i].Text)
-			if utf8.RuneCountInString(text) > chars {
-				return jevFinishInput{}
-			}
-			if i < len(work)-len(recent) && len(recent) > 1 {
-				recent[0] = suggestMessage{Role: "user", Text: text}
-			}
-		}
-		break
+	if latest >= 0 && !inWindow && len(recent) > 1 && request != "" {
+		recent[0] = suggestMessage{Role: "user", Text: request}
 	}
-	return jevFinishInput{InitialRequest: opening, Messages: recent}
+	return jevFinishInput{InitialRequest: opening, Messages: recent, excerpted: excerpted}
 }
 
 // jevFinishTurns keeps the latest user and assistant turns, oldest first.
 func jevFinishTurns(messages []search.Message, turns, chars int) []suggestMessage {
+	out, _ := jevFinishTurnsWith(messages, turns, func(_ int, text string) string { return boundedText(text, chars) }, -1)
+	return out
+}
+
+// jevFinishTurnsWith is jevFinishTurns with each kept turn's text from
+// text, and whether messages[watch] is among the kept turns.
+func jevFinishTurnsWith(messages []search.Message, turns int, text func(int, string) string, watch int) ([]suggestMessage, bool) {
 	var out []suggestMessage
+	seen := false
 	for i := len(messages) - 1; i >= 0 && len(out) < turns; i-- {
 		message := messages[i]
 		if message.Role != "user" && message.Role != "assistant" {
 			continue
 		}
-		if text := boundedText(message.Text, chars); text != "" {
-			out = append([]suggestMessage{{Role: message.Role, Text: text}}, out...)
+		if kept := text(i, message.Text); kept != "" {
+			out = append([]suggestMessage{{Role: message.Role, Text: kept}}, out...)
+			seen = seen || i == watch
 		}
 	}
-	return out
+	return out, seen
+}
+
+// jevFinishExcerpt fits text to limit characters. Longer text keeps its
+// start and its end around a marker naming how much was left out, so the
+// classifier knows it has not read all of it; cut reports whether it was.
+// It cuts on rune boundaries.
+func jevFinishExcerpt(text string, limit int) (excerpt string, cut bool) {
+	text = strings.TrimSpace(text)
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text, false
+	}
+	// The marker's width depends on the count it names; sized for the whole
+	// text, it can only shrink once the kept part is taken off.
+	width := utf8.RuneCountInString(fmt.Sprintf(jevFinishOmitted, len(runes)))
+	keep := limit - width
+	if keep < 2 {
+		return string(runes[:limit]), true
+	}
+	head := keep / 2
+	tail := keep - head
+	marker := fmt.Sprintf(jevFinishOmitted, len(runes)-head-tail)
+	return string(runes[:head]) + marker + string(runes[len(runes)-tail:]), true
 }
 
 func jevFinishDigest(state jevFinishInput) string {
@@ -317,10 +378,20 @@ func jevFinishDigest(state jevFinishInput) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// jevFinishedQuestionFor is the finished question for state. An excerpt adds
+// that what was left out cannot count as done; a whole input gets the
+// question unchanged, so its scores keep their measured calibration.
+func jevFinishedQuestionFor(state jevFinishInput) string {
+	if state.excerpted {
+		return jevFinishedQuestion + " " + jevFinishExcerptedNote
+	}
+	return jevFinishedQuestion
+}
+
 func askJevFinish(ctx context.Context, provider classifier.Provider, client *http.Client, endpoint, key string, state jevFinishInput) (jevFinishVerdict, bool) {
 	answers, ok := askJevNoul(ctx, provider, client, endpoint, key, state, map[string]string{
 		"same_goal":      jevSameGoalQuestion,
-		"finished":       jevFinishedQuestion,
+		"finished":       jevFinishedQuestionFor(state),
 		"missing_chrome": jevMissingChromeQuestion,
 	})
 	return jevFinishVerdict{SameGoal: answers["same_goal"], Finished: answers["finished"], MissingChrome: answers["missing_chrome"]}, ok
@@ -340,7 +411,19 @@ const (
 	jevFinishIncomplete
 )
 
-func (v jevFinishVerdict) decide(report *search.StatusReport, threshold float64) jevFinishAction {
+// decide is the action a verdict calls for. Evidence that was excerpted
+// never calls for done or a Chrome relaunch: the omitted part can hold the
+// work still open, and both act on the session as if the classifier had read
+// the request whole. It can still prompt the session (see closeoutTier).
+func (v jevFinishVerdict) decide(input jevFinishInput, threshold float64) jevFinishAction {
+	action := v.decideWhole(input.StatusReport, threshold)
+	if input.excerpted && (action == jevFinishDone || action == jevFinishRelaunchChrome) {
+		return jevFinishNone
+	}
+	return action
+}
+
+func (v jevFinishVerdict) decideWhole(report *search.StatusReport, threshold float64) jevFinishAction {
 	switch {
 	case v.SameGoal < jevFinishBandHigh:
 		return jevFinishNone
@@ -392,10 +475,10 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	if !ok || sess.Archived || !finishRest(sess.Status, m.inFinishWindow(sess.ID)) || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
 		return nil
 	}
-	action := msg.verdict.decide(msg.input.StatusReport, jevFinishBandHigh)
+	action := msg.verdict.decide(msg.input, jevFinishBandHigh)
 	logging.Info("jev finish check", "session", sess.ID, "same_goal", msg.verdict.SameGoal,
 		"finished", msg.verdict.Finished, "missing_chrome", msg.verdict.MissingChrome,
-		"incomplete", action == jevFinishIncomplete)
+		"incomplete", action == jevFinishIncomplete, "excerpted", msg.input.excerpted)
 	provider := m.classifierProvider().Name()
 	// The close-out check takes every verdict but a Chrome relaunch, which
 	// only a Claude session can take.
@@ -404,7 +487,7 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	if closeout {
 		tier = msg.verdict.closeoutTier(msg.input)
 		logging.Info("close-out check", "session", sess.ID, "tool", sess.Tool, "tier", tier.String(),
-			"needs_user", msg.verdict.NeedsUser, "finished", msg.verdict.Finished)
+			"needs_user", msg.verdict.NeedsUser, "finished", msg.verdict.Finished, "excerpted", msg.input.excerpted)
 	}
 	if m.cfg.FinishCheck.CollectOnly {
 		if action == jevFinishDone {

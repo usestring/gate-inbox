@@ -92,7 +92,7 @@ func TestJevCloseoutTierEval(t *testing.T) {
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					start := time.Now()
-					score.Scores, score.OK = askJevNoul(ctx, classifier.JEV, jevHTTPClient, jevEndpoint, key, input, closeoutQuestions())
+					score.Scores, score.OK = askJevNoul(ctx, classifier.JEV, jevHTTPClient, jevEndpoint, key, input, closeoutQuestions(input))
 					verdict := jevFinishVerdict{Finished: score.Scores["finished"], NeedsUser: score.Scores["needs_user"]}
 					score.Predicted = verdict.closeoutTier(input).String()
 					score.Millis = time.Since(start).Milliseconds()

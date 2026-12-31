@@ -29,6 +29,38 @@ func TestBubblewrapHidesTheKeysAndMapsBackOnlyWhatIsKept(t *testing.T) {
 	}
 }
 
+// A key directory reached through a symlink is hidden at its real path, and so
+// is what is kept in it, whichever way the caller spelled either.
+func TestArgvKeepsFilesNamedThroughASymlink(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realDir := filepath.Join(base, "real", "channel-keys")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(base, "link", "channel-keys")
+	got, err := Bubblewrap.Argv(linked,
+		[]string{filepath.Join(linked, "a"), filepath.Join(realDir, "b"), "c", filepath.Join(base, "link", "outside"), "../outside"},
+		[]string{"sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bwrap", "--dev-bind", "/", "/", "--die-with-parent", "--tmpfs", realDir}
+	for _, name := range []string{"a", "b", "c"} {
+		path := filepath.Join(realDir, name)
+		want = append(want, "--ro-bind-try", path, path)
+	}
+	want = append(want, "--remount-ro", realDir, "--", "sh")
+	if !slices.Equal(got, want) {
+		t.Fatalf("argv:\n got %q\nwant %q", got, want)
+	}
+}
+
 func TestSandboxExecDeniesTheKeysAndAllowsReadsOfWhatIsKept(t *testing.T) {
 	got, err := wrap(SandboxExec, `/Users/u/a"b/channel-keys`, []string{"caller.key"}, []string{"codex"})
 	if err != nil {

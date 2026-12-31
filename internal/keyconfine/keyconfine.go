@@ -164,7 +164,18 @@ func Argv(keyDir string, keep []string, argv []string) ([]string, error) {
 
 // Argv builds the command for a mechanism already checked in the launch host.
 func (mechanism Mechanism) Argv(keyDir string, keep []string, argv []string) ([]string, error) {
-	return wrap(mechanism, resolve(keyDir), keep, argv)
+	// Made relative before keyDir is resolved: a kept path spelled through the
+	// same symlink would otherwise look like one outside the directory, and be
+	// dropped.
+	real := resolve(keyDir)
+	kept := make([]string, len(keep))
+	for i, path := range keep {
+		kept[i] = path
+		if rel := mustRel(filepath.Clean(keyDir), path); rel != "." {
+			kept[i] = rel
+		}
+	}
+	return wrap(mechanism, real, kept, argv)
 }
 
 // resolve is keyDir with its symlinks resolved, since both mechanisms act on

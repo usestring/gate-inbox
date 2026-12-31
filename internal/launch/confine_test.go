@@ -15,12 +15,23 @@ import (
 	"github.com/usestring/gate-inbox/internal/parentseal"
 )
 
+// realKeyDir is configDir's key directory with symlinks resolved, which is
+// where a confinement acts: the temp directory is itself a symlink on macOS.
+func realKeyDir(t *testing.T, configDir string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parentseal.KeyDir(real)
+}
+
 // A CLI with no way to deny itself the key directory (pi here) launches with
 // that directory hidden from its whole process tree.
 func TestALaunchWithNoDenialOfItsOwnIsConfined(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	manager := hooks.NewManager(t.TempDir())
-	keyDir := parentseal.KeyDir(manager.ConfigDir())
+	keyDir := realKeyDir(t, manager.ConfigDir())
 	command, _, err := Compose(manager, "pi", config.Tool{Command: "sh"}, "sh --session-id x", "abc", "", "", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +140,7 @@ func TestATerminalExecsItsShellInsideTheConfinement(t *testing.T) {
 	t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
 	t.Setenv("SHELL", "/bin/zsh")
 	manager := hooks.NewManager(t.TempDir())
-	keyDir := parentseal.KeyDir(manager.ConfigDir())
+	keyDir := realKeyDir(t, manager.ConfigDir())
 	own := func(name string) string {
 		path := filepath.Join(keyDir, name)
 		return "'--ro-bind-try' '" + path + "' '" + path + "' "

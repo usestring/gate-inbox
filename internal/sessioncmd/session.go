@@ -2088,6 +2088,7 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 		Cursor:  cursor,
 		Digest:  r.digest(target, pane, info.Running, delta),
 	}
+	onBoard := operatorAnswers(r.cfg.Delivery, caller, target)
 	if captured {
 		if reading, ok := dialog.ReadQuestions(target.Tool, raw, s.asked(target)); ok {
 			screen.Digest.withQuestions(reading.Questions)
@@ -2095,7 +2096,9 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 		screen.Digest.RelayAsk = s.relayAskOn(target, caller.Tool, raw)
 		if next, onReview := s.submitPageNext(target, raw); onReview {
 			screen.Digest.Next = next
-		} else if screen.Digest.RelayAsk != nil && operatorAnswers(r.cfg.Delivery, caller, target) {
+		} else if onBoard && (screen.Digest.RelayAsk != nil || target.Status == status.Waiting) {
+			// The board queues every waiting child, including one whose dialog
+			// yields no relay input.
 			screen.Digest.RelayAsk = nil
 			screen.Digest.Next = operatorAnswersNext(target.ID)
 		}
@@ -2114,7 +2117,7 @@ func (s *Sessions) readScreen(r *runtime, caller, target store.Session, info Ses
 	// A three-choice prompt is observed too, so the board can open it, but a
 	// Codex parent still relays that one through relay_ask: handing it the
 	// operator action as well would ask for the same approval twice.
-	if _, operatorOnly := relayask.NativeScreen(target.Tool, raw); caller.Tool == "codex" && operatorOnly {
+	if _, operatorOnly := relayask.NativeScreen(target.Tool, raw); caller.Tool == "codex" && operatorOnly && !onBoard {
 		screen.Digest.NativeApproval = native
 	}
 	if _, isApproval := relayask.ApprovalScreen(target.Tool, raw); isApproval {

@@ -64,7 +64,7 @@ func operatorAnswersNext(targetID string) string {
 	return "Your user has this dialog on the board and answers it there. Do not ask them the same question. " +
 		"If it is not an Approval question, permission prompt or trust dialog and your brief settles it, answer it " +
 		"with answer_session. Otherwise leave it and go on with other work; to wait for the child's result, call " +
-		"wait_for_session on " + targetID + " with until finished, idle, errored and dead."
+		"wait_for_session on " + targetID + " with until finished, idle, errored, hibernating and dead."
 }
 
 // Answer picks or types reply into the question dialog targetID is holding;

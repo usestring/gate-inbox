@@ -241,10 +241,7 @@ func TestRelayInputForAScreenIsWhatAdmitScreenAccepts(t *testing.T) {
 	}
 }
 
-// With child dialog relays off the board puts the child's dialog to the user
-// itself, so nothing hands the parent the question to ask a second time.
-func TestRelaysOffLeavesTheDialogToTheUserOnTheBoard(t *testing.T) {
-	h := newSessionHarness(t)
+func turnChildDialogRelaysOff(h *sessionHarness) {
 	load := h.sessions.loadConfig
 	h.sessions.loadConfig = func(dir string) (config.Config, error) {
 		cfg, err := load(dir)
@@ -252,6 +249,13 @@ func TestRelaysOffLeavesTheDialogToTheUserOnTheBoard(t *testing.T) {
 		cfg.Delivery.ChildDialogs = &off
 		return cfg, err
 	}
+}
+
+// With child dialog relays off the board puts the child's dialog to the user
+// itself, so nothing hands the parent the question to ask a second time.
+func TestRelaysOffLeavesTheDialogToTheUserOnTheBoard(t *testing.T) {
+	h := newSessionHarness(t)
+	turnChildDialogRelaysOff(h)
 	child := scriptedChild(t, h, storefront, &transcript{}, time.Now().Add(-2*time.Minute).UTC())
 
 	screen, err := h.sessions.ReadWithOptions(h.caller.ID, child.ID, ReadOptions{View: ReadDigestView})

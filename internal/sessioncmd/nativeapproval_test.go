@@ -77,6 +77,16 @@ func TestReadSessionHandsOffFourChoiceCodexApproval(t *testing.T) {
 		}
 	}
 	assertState(approval.Ref, store.NativeApprovalLive)
+	relaysOn := h.sessions.loadConfig
+	turnChildDialogRelaysOff(h)
+	off, err := h.sessions.ReadWithOptions(parent.ID, child.ID, ReadOptions{View: ReadDigestView})
+	h.sessions.loadConfig = relaysOn
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Digest.NativeApproval != nil || !strings.Contains(off.Digest.Next, "Do not ask them the same question") {
+		t.Fatalf("relays off: digest = %+v, want the approval left to the user on the board", off.Digest)
+	}
 	_, err = h.sessions.Answer(parent.ID, child.ID, "Allow", true)
 	if !errors.Is(err, errNativeApproval) || !strings.Contains(err.Error(), approval.Action) {
 		t.Fatalf("answer_session should give the exact native action: %v", err)

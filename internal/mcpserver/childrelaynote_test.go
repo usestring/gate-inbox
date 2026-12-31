@@ -48,3 +48,34 @@ func TestCreateSessionDescribesTheRelaysThatAreOn(t *testing.T) {
 		})
 	}
 }
+
+// answer_session tells a parent to ask its user, unless the board already has.
+func TestAnswerSessionLeavesDialogsOnTheBoardWhenRelaysAreOff(t *testing.T) {
+	const note = "relay only when they tell you to"
+	for _, tc := range []struct {
+		name, delivery string
+		want           bool
+	}{
+		{"default", "", false},
+		{"dialogs off", "child_dialogs = false\n", true},
+		{"automatic messages off", "automatic_agent_messages = false\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[delivery]\n"+tc.delivery), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			listed, err := connectServer(t, NewProfileServer(dir, "abc123", "test", nil, "", ProfileAll)).ListTools(context.Background(), &mcp.ListToolsParams{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == "answer_session" })
+			if i < 0 {
+				t.Fatal("answer_session is not served")
+			}
+			if got := listed.Tools[i].Description; strings.Contains(got, note) != tc.want {
+				t.Errorf("description has %q = %v, want %v: %s", note, !tc.want, tc.want, got)
+			}
+		})
+	}
+}

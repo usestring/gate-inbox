@@ -113,10 +113,10 @@ func (t closeoutTier) String() string {
 	return "leave"
 }
 
-func closeoutQuestions() map[string]string {
+func closeoutQuestions(state jevFinishInput) map[string]string {
 	return map[string]string{
 		"same_goal":      jevSameGoalQuestion,
-		"finished":       jevFinishedQuestion,
+		"finished":       jevFinishedQuestionFor(state),
 		"missing_chrome": jevMissingChromeQuestion,
 		"needs_user":     closeoutNeedsUserQuestion,
 	}
@@ -130,7 +130,7 @@ func closeoutEvidence(opening string, messages []search.Message) jevFinishInput 
 // askCloseout asks the finish check's questions and whether the session waits
 // on the user, in one call.
 func askCloseout(ctx context.Context, provider classifier.Provider, client *http.Client, endpoint, key string, state jevFinishInput) (jevFinishVerdict, bool) {
-	answers, ok := askJevNoul(ctx, provider, client, endpoint, key, state, closeoutQuestions())
+	answers, ok := askJevNoul(ctx, provider, client, endpoint, key, state, closeoutQuestions(state))
 	return jevFinishVerdict{
 		SameGoal:      answers["same_goal"],
 		Finished:      answers["finished"],
@@ -145,6 +145,9 @@ func askCloseout(ctx context.Context, provider classifier.Provider, client *http
 // the agent filed that it waits or is blocked rules out the nudge and the
 // complete tier; it gets the check-in only when it reads as waiting on the
 // user, since waiting on CI, a child or a timer is a rest to leave alone.
+// Excerpted evidence never reads complete: the omitted part can hold the
+// work still open, so a rest that would read complete is left alone. It can
+// still be nudged or checked in on, which only the visible text decides.
 func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	messages := input.Messages
 	if len(messages) == 0 {
@@ -169,6 +172,9 @@ func (v jevFinishVerdict) closeoutTier(input jevFinishInput) closeoutTier {
 	}
 	switch {
 	case v.NeedsUser <= closeoutCompleteNeedsUser && v.Finished >= closeoutCompleteFinished:
+		if input.excerpted {
+			return closeoutLeave
+		}
 		return closeoutComplete
 	case prompted:
 		return closeoutLeave

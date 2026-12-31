@@ -40,7 +40,7 @@ func TestJevFinishVerdictDecides(t *testing.T) {
 		{"below the probe", jevFinishVerdict{SameGoal: 0.95, Finished: 0.45, MissingChrome: 0.05}, jevFinishNone},
 	}
 	for _, tc := range cases {
-		if got := tc.v.decide(nil, jevFinishBandHigh); got != tc.want {
+		if got := tc.v.decide(jevFinishInput{}, jevFinishBandHigh); got != tc.want {
 			t.Errorf("%s: decide() = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -339,10 +339,13 @@ func TestJevFinishEvidenceKeepsOpeningOutsideTail(t *testing.T) {
 		evidence.Messages[0].Text != "Switch tasks and publish the agenda" || evidence.Messages[3].Text != "Verified the published agenda" {
 		t.Fatalf("evidence = %+v", evidence)
 	}
-	for _, unusable := range []string{"", "continue", "[Image]", strings.Repeat("a", jevFinishOpeningChars+1)} {
+	for _, unusable := range []string{"", "continue", "[Image]"} {
 		if state := jevFinishEvidence(unusable, messages, jevFinishMessages, jevFinishMessageChars); state.InitialRequest != "" {
-			t.Fatal("checked a missing or truncated initial request")
+			t.Fatal("checked a missing initial request")
 		}
+	}
+	if evidence.excerpted {
+		t.Fatal("whole evidence marked excerpted")
 	}
 	unanswered := append(messages, search.Message{Role: "user", Text: "Now verify it on a second account"})
 	if state := jevFinishEvidence(opening, unanswered, jevFinishMessages, jevFinishMessageChars); len(state.Messages) != 0 {

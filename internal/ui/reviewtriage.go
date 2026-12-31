@@ -393,7 +393,7 @@ func (m *Model) computeTriageNext() triageNextMark {
 	if !m.showsBoth() {
 		return triageNextMark{}
 	}
-	step, ok := m.nextTriageStep(m.triageDrainFrom(), map[string]bool{})
+	step, ok := m.nextTriageHandover(m.triageDrainFrom())
 	switch {
 	case !ok:
 		return triageNextMark{}

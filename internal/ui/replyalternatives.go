@@ -261,6 +261,9 @@ func (m *Model) replyHoldUntil(sess store.Session, now time.Time) time.Time {
 	return time.Time{}
 }
 
+// waitForReplyHandoff parks the drain on the list until the earliest hold
+// ends: a reply generation's or a finish check's (see finishwindow.go). Either
+// result landing resumes it sooner through resumeReplyTriage.
 func (m *Model) waitForReplyHandoff(leftID string, until time.Time) tea.Cmd {
 	if m.mode == modeCleared {
 		m.dismissCleared()

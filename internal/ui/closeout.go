@@ -12,7 +12,6 @@ import (
 	"github.com/usestring/gate-inbox/internal/classifier"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/search"
-	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -20,8 +19,9 @@ import (
 // waits on the user. One that waits on nobody and reads finished looks
 // complete; one that waits on nobody but may not be finished is told to finish
 // what it can or hand it off; one that waits on the user is checked in on
-// once it has sat idle for closeoutAskDelay; one the API cut short, or one
-// resting after a Gate Inbox prompt, is left alone.
+// once it has sat idle for closeoutAskDelay, or at once when the drain hands
+// it over next (see finishwindow.go); one the API cut short, or one resting
+// after a Gate Inbox prompt, is left alone.
 //
 // Gate Inbox never closes a session itself. Measured on the operator's own
 // rests, the complete tier still caught about one in a hundred sessions the
@@ -198,7 +198,16 @@ func (m *Model) applyCloseout(sess store.Session, tier closeoutTier, verdict jev
 		if m.jevFinish.pendingAsk == nil {
 			m.jevFinish.pendingAsk = map[string]closeoutPendingAsk{}
 		}
-		m.jevFinish.pendingAsk[sess.ID] = closeoutPendingAsk{identity: jevFinishIdentity(sess), due: m.now().Add(closeoutAskDelay)}
+		// A rest the drain hands over next does not wait out the delay: the
+		// drain would open it first, and opening it drops the check-in.
+		due := m.now().Add(closeoutAskDelay)
+		if m.inFinishWindow(sess.ID) {
+			due = m.now()
+		}
+		m.jevFinish.pendingAsk[sess.ID] = closeoutPendingAsk{identity: jevFinishIdentity(sess), due: due}
+		if !m.now().Before(due) {
+			return m.sendCloseoutAsk(sess.ID, true)
+		}
 	}
 	return nil
 }
@@ -210,31 +219,51 @@ type closeoutPendingAsk struct {
 }
 
 // sendDueCloseoutAsks sends each check-in whose delay has run out, at most
-// one per pass. One is dropped unsent once its rest is over: the row worked
-// again, was archived, was opened or typed in, or left finished. A row whose
-// pane shows a question dialog already asks the user, and typing the
+// one per pass; one for a row in the drain's window is due at once. One is
+// dropped unsent once its rest is over: the row worked again, was archived,
+// was opened or typed in, or left finished (or idle, in the window). A row
+// whose pane shows a question dialog already asks the user, and typing the
 // check-in there would answer it, so that one is dropped too.
 func (m *Model) sendDueCloseoutAsks() tea.Cmd {
 	if !m.jevFinishCheck || !m.cfg.FinishCheck.Closeout || m.cfg.FinishCheck.CollectOnly {
 		m.jevFinish.pendingAsk = nil
 		return nil
 	}
-	now := m.now()
-	for id, ask := range m.jevFinish.pendingAsk {
-		sess, ok := m.sessionByID(id)
-		if !ok || sess.Archived || sess.Status != status.Finished || jevFinishIdentity(sess) != ask.identity || m.jevFinishAttended(sess) {
-			delete(m.jevFinish.pendingAsk, id)
-			continue
+	if len(m.jevFinish.pendingAsk) == 0 {
+		return nil
+	}
+	window := map[string]bool{}
+	for _, sess := range m.finishWindow() {
+		window[sess.ID] = true
+	}
+	for id := range m.jevFinish.pendingAsk {
+		if cmd := m.sendCloseoutAsk(id, window[id]); cmd != nil {
+			return cmd
 		}
-		if now.Before(ask.due) {
-			continue
-		}
-		delete(m.jevFinish.pendingAsk, id)
-		if hold, _ := m.dialogHold(sess); hold != "" {
-			continue
-		}
-		logging.Info("close-out check-in", "session", sess.ID, "tool", sess.Tool)
-		return m.sendSentence(sess, closeoutAskPrompt, "“check-in”", true, false)
 	}
 	return nil
+}
+
+// sendCloseoutAsk sends id's pending check-in if it is due, or drops it if
+// its rest is over (see sendDueCloseoutAsks). inWindow is whether the drain
+// hands the row over next, which makes it due at once.
+func (m *Model) sendCloseoutAsk(id string, inWindow bool) tea.Cmd {
+	ask, ok := m.jevFinish.pendingAsk[id]
+	if !ok {
+		return nil
+	}
+	sess, ok := m.sessionByID(id)
+	if !ok || sess.Archived || !finishRest(sess.Status, inWindow) || jevFinishIdentity(sess) != ask.identity || m.jevFinishAttended(sess) {
+		delete(m.jevFinish.pendingAsk, id)
+		return nil
+	}
+	if m.now().Before(ask.due) && !inWindow {
+		return nil
+	}
+	delete(m.jevFinish.pendingAsk, id)
+	if hold, _ := m.dialogHold(sess); hold != "" {
+		return nil
+	}
+	logging.Info("close-out check-in", "session", sess.ID, "tool", sess.Tool)
+	return m.sendSentence(sess, closeoutAskPrompt, "“check-in”", true, false)
 }

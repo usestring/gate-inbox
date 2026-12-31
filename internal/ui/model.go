@@ -3003,7 +3003,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyAutoSuggestion(msg)
 		return m, nil
 	case jevFinishResultMsg:
-		return m, m.applyJevFinish(msg)
+		// A drain held for this check goes on now rather than at its bound.
+		apply := m.applyJevFinish(msg)
+		return m, tea.Batch(apply, m.resumeReplyTriage())
 	case autoGroupResultMsg:
 		return m, m.applyAutoGroup(msg)
 	case jevCopyResultMsg:

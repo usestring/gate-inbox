@@ -111,6 +111,8 @@ type jevFinishVerdict struct {
 }
 
 type jevFinishResultMsg struct {
+	// skipped says why no call went out, empty when one did.
+	skipped    string
 	generation uint64
 	id         string
 	identity   string
@@ -228,22 +230,27 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		msg := jevFinishResultMsg{id: sess.ID, identity: identity, generation: generation}
 		target, found := locator.Target(sess.ID, tool, sess.Cwd, sess.AgentSessionID)
 		if !found {
+			msg.skipped = "no transcript"
 			return msg
 		}
 		opening, err := search.ReadFirstWorkPrompt(target)
 		if err != nil {
+			msg.skipped = "opening unreadable"
 			return msg
 		}
 		messages, err := search.ReadMessages(target, "")
 		if err != nil {
+			msg.skipped = "turns unreadable"
 			return msg
 		}
 		report, reported, err := search.ReadStatusReport(target)
 		if err != nil {
+			msg.skipped = "status report unreadable"
 			return msg
 		}
 		msg.input = jevFinishEvidence(opening, messages, jevFinishMessages, jevFinishMessageChars)
 		if msg.input.InitialRequest == "" || len(msg.input.Messages) == 0 {
+			msg.skipped = "nothing to judge"
 			return msg
 		}
 		if reported {
@@ -252,6 +259,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		}
 		msg.digest = jevFinishDigest(msg.input)
 		if msg.digest == lastAsked {
+			msg.skipped = "same turns"
 			return msg
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), jevFinishTimeout)
@@ -462,19 +470,27 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 		return nil
 	}
 	delete(m.jevFinish.failed, msg.id)
+	if msg.skipped != "" {
+		logging.Info("finish check skipped", "session", msg.id, "reason", msg.skipped)
+	}
 	if !msg.ok || !m.jevFinishCheck {
+		return nil
+	}
+	sess, ok := m.sessionByID(msg.id)
+	// The row moved on while the classifier read it: the verdict is about a
+	// finish that is no longer the one on screen. Its turns do not count as
+	// asked, or the row's next rest on the same turns would never be checked.
+	if !ok || sess.Archived || !finishRest(sess.Status, m.inFinishWindow(sess.ID)) || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
+		logging.Info("finish check dropped", "session", msg.id)
+		if m.jevFinish.checked[msg.id] == msg.identity {
+			delete(m.jevFinish.checked, msg.id)
+		}
 		return nil
 	}
 	if m.jevFinish.asked == nil {
 		m.jevFinish.asked = map[string]string{}
 	}
 	m.jevFinish.asked[msg.id] = msg.digest
-	sess, ok := m.sessionByID(msg.id)
-	// The row moved on while the classifier read it: the verdict is about a
-	// finish that is no longer the one on screen.
-	if !ok || sess.Archived || !finishRest(sess.Status, m.inFinishWindow(sess.ID)) || jevFinishIdentity(sess) != msg.identity || m.jevFinishAttended(sess) {
-		return nil
-	}
 	action := msg.verdict.decide(msg.input, jevFinishBandHigh)
 	logging.Info("jev finish check", "session", sess.ID, "same_goal", msg.verdict.SameGoal,
 		"finished", msg.verdict.Finished, "missing_chrome", msg.verdict.MissingChrome,

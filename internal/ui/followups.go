@@ -44,6 +44,10 @@ func followUpTick() tea.Cmd {
 	return tea.Tick(followUpTickInterval, func(time.Time) tea.Msg { return followUpTickMsg{} })
 }
 
+// firstFollowUpTick starts the tick loop at once, so a follow-up that came
+// due while the board was closed fires on startup rather than 30 seconds in.
+func firstFollowUpTick() tea.Msg { return followUpTickMsg{} }
+
 // runFollowUps starts one pass, unless one is in flight.
 func (m *Model) runFollowUps() tea.Cmd {
 	if m.store == nil || m.followUpsRunning {

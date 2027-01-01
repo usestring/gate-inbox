@@ -1,4 +1,4 @@
-78 commands and verbs
+79 commands and verbs
 
 $ gate-inbox sessions -h
 exit 0
@@ -289,6 +289,30 @@ exit 0
 usage: gate-inbox unpark [--json]
   -json
     	print the raw result as JSON instead of a sentence
+
+$ gate-inbox follow-up -h
+exit 0
+--- stdout
+usage: gate-inbox follow-up (--in <length> | --at <time> | --on <condition> <target>) --note <text> [--deadline <length|time>] [--json]
+       follow-up [<session-id>] (--show | --cancel | --now) [--json]
+  -at string
+    	fire, or start checking, at this time: 15:04, 2006-01-02 15:04 or RFC3339
+  -cancel
+    	cancel the pending follow-up
+  -deadline string
+    	when an unmet condition fires anyway, as a length after --in/--at or a time; default 24h
+  -in string
+    	fire, or start checking, after this long, such as 20m, 2h or 1d
+  -json
+    	print the raw result as JSON instead of a sentence
+  -note string
+    	what to check and do when it fires; it comes back word for word
+  -now
+    	operator: fire the session's pending follow-up on the board's next pass
+  -on string
+    	a condition to wait for instead of a time: run, pr_checks, pr_closed or session, followed by its target
+  -show
+    	show the pending follow-up, else the last one
 
 $ gate-inbox hibernate -h
 exit 0

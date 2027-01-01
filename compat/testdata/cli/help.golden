@@ -54,6 +54,9 @@ Agent sessions
       stop every live agent session the manager started and record the set, so the machine can reboot; --dry-run only prints the plan; runs from any shell
   gate-inbox unpark [--json]
       bring back every session park stopped, each on the conversation it held: work in flight first, only the ones interrupted told to continue, paced one at a time; runs from any shell
+  gate-inbox follow-up (--in <length> | --at <time> | --on <condition> <target>) --note <text> [--deadline <length|time>] [--json]
+       follow-up [<session-id>] (--show | --cancel | --now) [--json]
+      experimental (Scheduled follow-ups): when only an external wait is left, schedule a wake-up for a time or a condition (a CI run or PR's checks finishing, a PR merging or closing, another session finishing) and end your turn; the board hibernates you and wakes you on this conversation with your note
   gate-inbox hibernate [<session-id> | --self | --idle <duration>] [--dry-run] [--json]
       stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --self waits for the calling session to finish its turn; --idle <duration> hibernates sessions at rest that long
   gate-inbox groups [--json]

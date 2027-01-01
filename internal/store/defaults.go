@@ -8,8 +8,6 @@ const (
 	// ReviewQueueSetting fetches the pull requests the operator was asked to
 	// review onto the Reviews tab, on the ingest key only.
 	ReviewQueueSetting = "experimental_review_queue"
-	// JevCopySetting copies what the agent left for the operator, on a key.
-	JevCopySetting = "experimental_jev_copy"
 )
 
 var defaultOnSwitches = map[string]bool{

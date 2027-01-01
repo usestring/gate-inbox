@@ -802,6 +802,15 @@ type Model struct {
 	// snoozeOn is the Timed snooze experiment: off, the snooze key, its key
 	// map rows and its quick action are not offered. See snoozegate.go.
 	snoozeOn bool
+	// followUpsOn is the Scheduled follow-ups experiment: off, the follow-up
+	// keys are not offered, though follow-ups already scheduled still fire.
+	// See followups.go.
+	followUpsOn bool
+	// followUps is each session's pending follow-up as the last follow-up
+	// pass read it, for the row label and the keys.
+	followUps map[string]store.FollowUp
+	// followUpsRunning is set while a follow-up pass is in flight.
+	followUpsRunning bool
 	// skipInboxZero leaves a drained triage queue on the list instead of
 	// opening the Inbox Zero pane.
 	skipInboxZero bool
@@ -1396,6 +1405,7 @@ type settingsState struct {
 	memoryGuard       bool
 	arrowsStay        bool
 	snoozeOn          bool
+	followUpsOn       bool
 	skipInboxZero     bool
 
 	// piProposals is the Classifier card's list of the Pi gate's proposals.
@@ -1750,6 +1760,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		focusView:        storedFocusView(st),
 		arrowsStay:       storedArrowsStay(st),
 		snoozeOn:         st.SnoozeEnabled(),
+		followUpsOn:      st.FollowUpsEnabled(),
 		skipInboxZero:    storedSkipInboxZero(st),
 		jevAutoSuggest:   storedJevAutoSuggest(st),
 		jevFinishCheck:   st.FinishCheckEnabled(),
@@ -2105,7 +2116,7 @@ func (m *Model) Init() tea.Cmd {
 	m.maybeOpenWelcome()
 	m.syncPollInput()
 	m.prefetchAccounts()
-	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), reviewsPollTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures(), m.pollRemoteInBackground())
+	return tea.Batch(conversationTick(), m.syncPaneTheme(), m.refreshExistingSessionUX, m.previewTick(), m.startStartupTick(), m.sweepPastes, m.pasteSweepTick(), m.refreshWork(), m.workTick(), m.runFollowUps(), followUpTick(), reviewsPollTick(), m.adoptStart(), m.headroomStart(), m.arrivalStart(), m.autoNameTick(), m.checkTmuxConfig, m.checkLeftoverConfig, configLeftoverTick(), m.refreshPromptSnips(), m.detectCLIsCmd(false), m.pollHostedHosts(), m.hostedTick(), m.watchWriteFailures(), m.pollRemoteInBackground())
 }
 
 // pasteSweepMsg carries the result of one pass over the pastes directory.
@@ -3352,6 +3363,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case workTickMsg:
 		return m, tea.Batch(m.refreshWork(), m.workTick())
+
+	case followUpTickMsg:
+		return m, tea.Batch(m.runFollowUps(), followUpTick())
+
+	case followUpPassMsg:
+		m.applyFollowUpPass(msg)
+		return m, nil
 
 	case reviewsPollMsg:
 		return m, tea.Batch(m.pollReviews(), reviewsPollTick(), m.keepReviewsAhead())

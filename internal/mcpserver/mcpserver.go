@@ -20,6 +20,7 @@ import (
 	"github.com/usestring/gate-inbox/extension/mcptool"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/extensionhost"
+	"github.com/usestring/gate-inbox/internal/followup"
 	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
@@ -202,6 +203,17 @@ type snoozeSessionArgs struct {
 	Muted     *bool  `json:"muted,omitempty" jsonschema:"false puts it back in the queue; defaults to true"`
 	For       string `json:"for,omitempty" jsonschema:"snooze length, such as 90m, 4h or 2d; give this or until, not both, and neither with muted false"`
 	Until     string `json:"until,omitempty" jsonschema:"snooze end: 15:04, 2006-01-02, 2006-01-02 15:04 or RFC3339, local time unless it carries a zone"`
+}
+
+type scheduleFollowUpArgs struct {
+	Note      string `json:"note,omitempty" jsonschema:"what to check and do when it fires; it comes back to you word for word"`
+	In        string `json:"in,omitempty" jsonschema:"when, as a length from now such as 20m, 2h or 1d; give this or at"`
+	At        string `json:"at,omitempty" jsonschema:"when, as 15:04, 2006-01-02 15:04 or RFC3339, local time unless it carries a zone"`
+	Condition string `json:"condition,omitempty" jsonschema:"what to wait for from in or at on: time (the default), run, pr_checks, pr_closed or session"`
+	Target    string `json:"target,omitempty" jsonschema:"the condition's subject: owner/repo#123 or a PR URL, owner/repo/runs/123 or a run URL, or a session_id"`
+	Deadline  string `json:"deadline,omitempty" jsonschema:"when an unmet condition fires anyway, as a length after in/at or a time; default 24h"`
+	Cancel    bool   `json:"cancel,omitempty" jsonschema:"true cancels your pending follow-up"`
+	Show      bool   `json:"show,omitempty" jsonschema:"true shows your pending or last follow-up and changes nothing"`
 }
 
 type cleanupChildrenArgs struct {
@@ -395,6 +407,10 @@ type sessionCommands interface {
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
 	Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error)
 	SnoozeEnabled() bool
+	FollowUpsEnabled() bool
+	ScheduleFollowUp(sessionID string, spec followup.Spec) (sessioncmd.FollowUpResult, error)
+	FollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, bool, error)
+	CancelFollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, error)
 	Tasks(sessionID string, opts sessioncmd.TaskListOptions) (sessioncmd.TaskList, error)
 	CreateTask(sessionID string, spec sessioncmd.TaskSpec) (sessioncmd.Task, error)
 	AssignTask(sessionID, taskID, assignee string) (sessioncmd.Task, error)
@@ -474,7 +490,7 @@ func NewServer(configDir, sessionID, version string, extensions []extension.Exte
 	sessions := sessioncmd.NewSessions(configDir, words)
 	registry, notes := configureExtensions(configDir, extensions)
 	server := buildServer(configDir, sessionID, version, sessioncmd.NewTerminals(configDir, words), sessions,
-		withExtensionNotes(withSteering(serverInstructions, steering, namingAsks(configDir)), notes), delivery(configDir))
+		withExtensionNotes(withFollowUps(withSteering(serverInstructions, steering, namingAsks(configDir)), sessions.FollowUpsEnabled()), notes), delivery(configDir))
 	registerExtensions(server, registry, extension.SessionContext{
 		SessionID: sessionID,
 		Host:      extensionhost.New(configDir, sessionID, sessions),
@@ -590,6 +606,18 @@ func AdoptedInstructions() string {
 // withExtensionNotes is instructions with a closing paragraph naming the
 // extensions that are not serving and why, so an agent asked for one of
 // their features can say why it has no tool for it instead of guessing.
+// followUpRule is the one line of the block for the Scheduled follow-ups
+// experiment, there only while it is on. It sits ahead of careRule, which
+// stays the tail; schedule_follow_up's description carries the rest.
+const followUpRule = `When only an external wait is left (CI, a PR, another session, a set time), call schedule_follow_up and end your turn: the board hibernates you and wakes you here with your note. A wait of a couple of minutes can stay live.`
+
+func withFollowUps(instructions string, on bool) string {
+	if !on {
+		return instructions
+	}
+	return strings.Replace(instructions, "\n\n"+careRule, "\n\n"+followUpRule+"\n\n"+careRule, 1)
+}
+
 func withExtensionNotes(instructions string, notes []string) string {
 	if len(notes) == 0 {
 		return instructions
@@ -1277,6 +1305,7 @@ func buildServer(configDir, sessionID, version string, terminals terminalCommand
 	})
 
 	addMuteSession(server, sessions)
+	addScheduleFollowUp(server, sessions)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "cleanup_children",
@@ -1606,6 +1635,57 @@ func addMuteSession(server *mcp.Server, sessions sessionCommands) {
 		Annotations: mcptool.Annotations(false, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args snoozeSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		return muteOrSnooze(ctx, sessions, args.SessionID, args.Muted, args.For, args.Until)
+	})
+}
+
+const scheduleFollowUpAbout = "Schedule one follow-up for yourself, then end your turn: when only an external wait is left (CI, a PR's checks or merge, another session, a set time), the board hibernates you once you rest and wakes you on this conversation with your note and what happened. " +
+	"A condition (run, pr_checks, pr_closed, session) is checked by the board without tokens from in/at on, and fires when met, when it cannot be checked, or at its deadline; a time fires at that time. " +
+	"Scheduling again replaces the pending one, so a wake that finds nothing to act on reschedules in one call. " +
+	"A wait of a couple of minutes can stay live. Not for waiting on the user, and a note approves nothing."
+
+// addScheduleFollowUp registers schedule_follow_up, the Scheduled
+// follow-ups experiment: it is left out of the tool list while that is
+// off, read once as the server starts like mute_session's snooze.
+func addScheduleFollowUp(server *mcp.Server, sessions sessionCommands) {
+	if !sessions.FollowUpsEnabled() {
+		return
+	}
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "schedule_follow_up",
+		Description: scheduleFollowUpAbout,
+		Annotations: mcptool.Annotations(false, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args scheduleFollowUpArgs) (*mcp.CallToolResult, sessioncmd.FollowUpResult, error) {
+		caller := callerOf(ctx)
+		switch {
+		case args.Cancel && args.Show:
+			return nil, sessioncmd.FollowUpResult{}, errors.New("give cancel or show, not both")
+		case args.Show:
+			info, ok, err := sessions.FollowUp(caller, "")
+			if err != nil {
+				return nil, sessioncmd.FollowUpResult{}, err
+			}
+			if !ok {
+				return mcptool.Text("you have no follow-up"), sessioncmd.FollowUpResult{}, nil
+			}
+			return mcptool.Text(sessioncmd.FormatFollowUp(info)), sessioncmd.FollowUpResult{FollowUp: info}, nil
+		case args.Cancel:
+			info, err := sessions.CancelFollowUp(caller, "")
+			if err != nil {
+				return nil, sessioncmd.FollowUpResult{}, err
+			}
+			return mcptool.Text(sessioncmd.FormatFollowUp(info)), sessioncmd.FollowUpResult{FollowUp: info}, nil
+		}
+		spec, err := sessioncmd.ParseFollowUp(sessioncmd.FollowUpRequest{
+			Note: args.Note, In: args.In, At: args.At, Kind: args.Condition, Target: args.Target, Deadline: args.Deadline,
+		}, time.Now())
+		if err != nil {
+			return nil, sessioncmd.FollowUpResult{}, err
+		}
+		result, err := sessions.ScheduleFollowUp(caller, spec)
+		if err != nil {
+			return nil, sessioncmd.FollowUpResult{}, err
+		}
+		return mcptool.Text(sessioncmd.FormatFollowUp(result.FollowUp) + "\n" + result.Sleep), result, nil
 	})
 }
 

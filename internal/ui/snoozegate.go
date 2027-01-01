@@ -16,7 +16,13 @@ import "github.com/usestring/gate-inbox/internal/keymap"
 // experimentHidden reports whether action belongs to an experiment that is
 // off, so nothing on the board should offer it.
 func (m *Model) experimentHidden(action keymap.Action) bool {
-	return action == keymap.Snooze && !m.snoozeOn
+	switch action {
+	case keymap.Snooze:
+		return !m.snoozeOn
+	case keymap.FollowUpNow, keymap.FollowUpStop:
+		return !m.followUpsOn
+	}
+	return false
 }
 
 // withoutHiddenExperiments drops the key map rows of experiments that are

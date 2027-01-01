@@ -71,6 +71,8 @@ func helpSections() []helpSection {
 			listRow(keymap.Priority, "priority: steps high → low → none (tiers set in Settings)"),
 			listRow(keymap.Mute, "mute / unmute: keep it out of triage until unmuted"),
 			listRow(keymap.Snooze, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors"),
+			listRow(keymap.FollowUpNow, "run its scheduled follow-up now, waking it with its note"),
+			listRow(keymap.FollowUpStop, "cancel its scheduled follow-up"),
 			listRow(keymap.UnmuteAll, "unmute every muted session listed"),
 			listRow(keymap.OpenLastURL, "open the most recent link the session showed"),
 			listRow(keymap.PickReference, "list the PRs and tickets the session mentioned, to open one"),

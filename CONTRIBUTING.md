@@ -149,8 +149,9 @@ publishes a GitHub Release with those notes, and goreleaser then attaches the bi
 Commits with an unrecognized subject or a non-releasing type appear in the next release's compare
 link. Pushing a `v*` tag by hand still releases that tag through goreleaser alone.
 
-The release workflow dispatches CI for the Release PR because GitHub suppresses pull request
-workflow triggers for PRs opened with the workflow's `GITHUB_TOKEN`.
+The release workflow opens the Release PR as a GitHub App, so CI runs on it like any other PR. The
+app's client ID is the `RELEASE_APP_CLIENT_ID` Actions variable, and the app trusts `release.yml` on
+`main` through OIDC, so no key is stored.
 
 ## Licence
 

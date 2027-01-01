@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.13.0](https://github.com/usestring/gate-inbox/compare/v1.12.0...v1.13.0) (2027-01-01)
+
+
+### Features
+
+* **follow-up:** let a waiting session schedule a wake-up and hibernate ([#1375](https://github.com/usestring/gate-inbox/issues/1375)) ([b57a852](https://github.com/usestring/gate-inbox/commit/b57a852fac88836a4ba534ad589ea868c35c1ac8))
+
+
+### Bug Fixes
+
+* **opencode:** keep the model and provider a session switches to ([#1341](https://github.com/usestring/gate-inbox/issues/1341)) ([776808d](https://github.com/usestring/gate-inbox/commit/776808df142bb3ab01206bbe2fa2e8b5ac15bd7a))
+* **triage:** queue sessions with a shell running after hibernating ones ([#1373](https://github.com/usestring/gate-inbox/issues/1373)) ([5d53393](https://github.com/usestring/gate-inbox/commit/5d53393be772d44a550e7b29fd3822169f86032c))
+
 ## [1.12.0](https://github.com/usestring/gate-inbox/compare/v1.11.0...v1.12.0) (2026-12-30)
 
 

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -37,7 +38,10 @@ type followUpPassMsg struct {
 	fired      []store.FollowUp
 	cancelled  []store.FollowUp
 	hibernated int
-	err        error
+	held       []string
+	// slept is whether this pass held m.hibernating to hibernate waiters.
+	slept bool
+	err   error
 }
 
 func followUpTick() tea.Cmd {
@@ -56,12 +60,18 @@ func (m *Model) runFollowUps() tea.Cmd {
 	m.followUpsRunning = true
 	st := m.store
 	hold := m.sweepHold()
+	// WHY: settleHibernated forgets a hibernated id whose row is not dead
+	// yet, so a settle running between this pass recording a session and
+	// stopping it would drop the record and the follow-up would never wake it.
+	// The two take turns on m.hibernating, as the adaptive sweep does.
+	sleep := !m.hibernating
+	m.hibernating = m.hibernating || sleep
 	var source followup.Source
 	if m.cfg.Integrations.GitHub.On() {
 		source = followup.NewGitHubSource()
 	}
 	return func() tea.Msg {
-		var msg followUpPassMsg
+		msg := followUpPassMsg{slept: sleep}
 		ev := followup.Evaluator{Store: st, Source: source}
 		result, err := ev.Pass()
 		msg.fired, msg.cancelled, msg.err = result.Fired, result.Cancelled, err
@@ -74,7 +84,7 @@ func (m *Model) runFollowUps() tea.Cmd {
 		for _, f := range pending {
 			msg.pending[f.SessionID] = f
 		}
-		if len(pending) == 0 {
+		if len(pending) == 0 || !sleep {
 			return msg
 		}
 		dir, err := config.Dir()
@@ -84,6 +94,7 @@ func (m *Model) runFollowUps() tea.Cmd {
 		}
 		slept, err := sessioncmd.NewSessions(dir, sessioncmd.CLIVocabulary()).HibernateForFollowUps(hold)
 		msg.hibernated = len(slept.Hibernated)
+		msg.held = slept.Held
 		if err != nil && msg.err == nil {
 			msg.err = err
 		}
@@ -93,6 +104,9 @@ func (m *Model) runFollowUps() tea.Cmd {
 
 func (m *Model) applyFollowUpPass(msg followUpPassMsg) {
 	m.followUpsRunning = false
+	if msg.slept {
+		m.hibernating = false
+	}
 	if msg.pending != nil || msg.err == nil {
 		m.followUps = msg.pending
 	}
@@ -104,6 +118,12 @@ func (m *Model) applyFollowUpPass(msg followUpPassMsg) {
 	}
 	if msg.hibernated > 0 {
 		logging.Info("hibernated sessions waiting on follow-ups", "count", msg.hibernated)
+	}
+	if held := strings.Join(msg.held, "; "); held != m.followUpHeld {
+		m.followUpHeld = held
+		if held != "" {
+			logging.Info("kept sessions waiting on follow-ups up", "why", held)
+		}
 	}
 	if msg.err != nil {
 		logging.Warn("follow-ups", logging.Err(msg.err))

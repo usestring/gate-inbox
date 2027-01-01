@@ -81,6 +81,9 @@ func (s *Sessions) ScheduleFollowUp(sessionID string, spec followup.Spec) (resul
 	if err != nil {
 		return FollowUpResult{}, err
 	}
+	if runtime.cfg.Tools[caller.Tool].ActivityCutoff == "" {
+		return FollowUpResult{}, fmt.Errorf("tool %q declares no activity_cutoff, so Gate Inbox could never type a follow-up into %s; add one to config.toml", caller.Tool, caller.ID)
+	}
 	now := time.Now()
 	f, err := followup.Build(caller.ID, spec, now)
 	if err != nil {
@@ -101,6 +104,8 @@ func (s *Sessions) ScheduleFollowUp(sessionID string, spec followup.Spec) (resul
 	result.FollowUp = followUpInfo(stored, now)
 	if warning := reviveWarning(runtime, caller); warning != "" {
 		result.Sleep = "this session will not hibernate (" + warning + "); it stays up and the follow-up arrives in its inbox"
+	} else if dueTooSoonToSleep(stored, now) {
+		result.Sleep = "end your turn now: the follow-up is due within a few minutes, so this session stays up and it arrives in its inbox"
 	} else {
 		result.Sleep = fmt.Sprintf("end your turn now: once this session has rested at its prompt for %d seconds the board hibernates it, unless it still has background work running or the user is in it, and the follow-up wakes it on this conversation", int(followUpRest.Seconds()))
 	}
@@ -198,6 +203,12 @@ func followUpTarget(runtime *runtime, sessionID, targetID string) (string, error
 	return caller.ID, nil
 }
 
+// dueTooSoonToSleep is a time follow-up due so soon that a stop and
+// relaunch would cost more than keeping the session up saves.
+func dueTooSoonToSleep(f store.FollowUp, now time.Time) bool {
+	return f.Kind == store.FollowUpTime && !f.NotBefore.After(now.Add(3*followUpRest))
+}
+
 // HibernateForFollowUps hibernates every session that has a pending
 // follow-up and has rested at its prompt for followUpRest, without waiting
 // for memory pressure: all it has left is the wait, and the follow-up wakes
@@ -227,9 +238,7 @@ func (s *Sessions) HibernateForFollowUps(hold HibernateHold) (result HibernateRe
 	now := time.Now()
 	procs := agentsession.NewProcs()
 	for _, f := range pending {
-		if asleep[f.SessionID] || (f.Kind == store.FollowUpTime && !f.NotBefore.After(now.Add(3*followUpRest))) {
-			// Asleep already, or due so soon that a stop and relaunch costs
-			// more than it saves.
+		if asleep[f.SessionID] || dueTooSoonToSleep(f, now) {
 			continue
 		}
 		sess, err := runtime.store.Get(f.SessionID)

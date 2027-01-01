@@ -811,6 +811,9 @@ type Model struct {
 	followUps map[string]store.FollowUp
 	// followUpsRunning is set while a follow-up pass is in flight.
 	followUpsRunning bool
+	// followUpHeld is why the last pass kept waiting sessions up, logged
+	// only when it changes so a session held for an hour logs once.
+	followUpHeld string
 	// skipInboxZero leaves a drained triage queue on the list instead of
 	// opening the Inbox Zero pane.
 	skipInboxZero bool

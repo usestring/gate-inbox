@@ -231,7 +231,7 @@ type closeoutPendingAsk struct {
 // whose pane shows a question dialog already asks the user, and typing the
 // check-in there would answer it, so that one is dropped too.
 func (m *Model) sendDueCloseoutAsks() tea.Cmd {
-	if !m.jevFinishCheck || !m.cfg.FinishCheck.Closeout || m.cfg.FinishCheck.CollectOnly {
+	if !m.jevFinishCheck || !m.cfg.FinishCheck.ClosesOut() || m.cfg.FinishCheck.CollectOnly {
 		m.jevFinish.pendingAsk = nil
 		return nil
 	}

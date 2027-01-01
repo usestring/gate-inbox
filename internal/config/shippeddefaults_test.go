@@ -6,19 +6,21 @@ import (
 	"testing"
 )
 
-// PR feedback ships on, and a file that sets it false keeps it off. The review batch a mixed triage keeps is two
+// PR feedback and the finish check's closeout ship on, and a file that sets
+// either false keeps it off. The review batch a mixed triage keeps is two
 // unless set; a reviews-only triage keeps ten.
 func TestShippedDefaultsYieldToTheFile(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		raw      string
 		feedback bool
+		closeout bool
 		batch    int
 	}{
-		{name: "first run", feedback: true, batch: DefaultReviewBatch},
-		{name: "older config", raw: "poll_interval = \"5s\"\n", feedback: true, batch: DefaultReviewBatch},
-		{name: "set off", raw: "[work]\npr_feedback = false\n[integrations.reviews]\nlook_ahead = 5\n", batch: 5},
-		{name: "set on", raw: "[work]\npr_feedback = true\n[integrations.reviews]\nbatch = 7\n", feedback: true, batch: 7},
+		{name: "first run", feedback: true, closeout: true, batch: DefaultReviewBatch},
+		{name: "older config", raw: "poll_interval = \"5s\"\n", feedback: true, closeout: true, batch: DefaultReviewBatch},
+		{name: "set off", raw: "[work]\npr_feedback = false\n[finish_check]\ncloseout = false\n[integrations.reviews]\nlook_ahead = 5\n", batch: 5},
+		{name: "set on", raw: "[work]\npr_feedback = true\n[finish_check]\ncloseout = true\n[integrations.reviews]\nbatch = 7\n", feedback: true, closeout: true, batch: 7},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -33,6 +35,9 @@ func TestShippedDefaultsYieldToTheFile(t *testing.T) {
 			}
 			if got := cfg.Work.FeedsBackPRs(); got != tt.feedback {
 				t.Errorf("FeedsBackPRs() = %t, want %t", got, tt.feedback)
+			}
+			if got := cfg.FinishCheck.ClosesOut(); got != tt.closeout {
+				t.Errorf("ClosesOut() = %t, want %t", got, tt.closeout)
 			}
 			if got := cfg.Integrations.Reviews.BatchSize(false); got != tt.batch {
 				t.Errorf("BatchSize(false) = %d, want %d", got, tt.batch)

@@ -409,6 +409,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		}
 		logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 		m.autoRouting = true
+		m.noteAutoAgent(msg.name)
 		return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: msg.name}, msg.name)
 	}
 	if m.placingLive(msg.gen) {
@@ -425,6 +426,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
 			m.reportDone(text)
 		}
+		m.noteAutoAgent(msg.name)
 	}
 	return model, cmd
 }

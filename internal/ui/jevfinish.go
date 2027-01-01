@@ -209,7 +209,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		return nil
 	}
 	sess, identity, ok := m.jevFinishCandidate()
-	if !ok {
+	if !ok || m.classifierHeld(store.FinishCheckSetting, true) {
 		return nil
 	}
 	if m.jevFinish.checked == nil {
@@ -223,7 +223,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 	lastAsked := m.jevFinish.asked[sess.ID]
 	generation := m.jevFinish.generation
 	ask := askJevFinish
-	if m.cfg.FinishCheck.Closeout {
+	if m.cfg.FinishCheck.ClosesOut() {
 		ask = askCloseout
 	}
 	return func() tea.Msg {
@@ -498,7 +498,7 @@ func (m *Model) applyJevFinish(msg jevFinishResultMsg) tea.Cmd {
 	provider := m.classifierProvider().Name()
 	// The close-out check takes every verdict but a Chrome relaunch, which
 	// only a Claude session can take.
-	closeout := m.cfg.FinishCheck.Closeout && (action != jevFinishRelaunchChrome || historyToolFormats(m.cfg)[sess.Tool] != search.ToolClaude)
+	closeout := m.cfg.FinishCheck.ClosesOut() && (action != jevFinishRelaunchChrome || historyToolFormats(m.cfg)[sess.Tool] != search.ToolClaude)
 	tier := closeoutLeave
 	if closeout {
 		tier = msg.verdict.closeoutTier(msg.input)

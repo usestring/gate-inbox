@@ -1051,9 +1051,14 @@ type FinishCheck struct {
 	// session by whether it waits on the user: one that looks complete is
 	// named in the notice bar, one that may still have work gets the
 	// close-out prompt, and one that waits on the user is left alone. It
-	// never closes a session. With CollectOnly it only logs the tier.
-	Closeout bool `toml:"closeout"`
+	// never closes a session. With CollectOnly it only logs the tier. Unset
+	// means on (ClosesOut).
+	Closeout *bool `toml:"closeout"`
 }
+
+// ClosesOut reports whether the finish check sorts finished sessions and
+// prompts them (Closeout): unset means yes.
+func (f FinishCheck) ClosesOut() bool { return f.Closeout == nil || *f.Closeout }
 
 // FeedsBackPRs reports whether review requests, threads and conflicts on a
 // session's pull request go back to it (PRFeedback).
@@ -2122,14 +2127,14 @@ const defaultConfig = `poll_interval = "2s"
 # carry on. Set it false to leave such sessions alone.
 # idle_compactions = true
 
-# Save Finish check candidates locally for review. closeout also checks
-# Codex rows and sorts each finished session: one that looks complete is
-# named in the notice bar, one that may still have work gets a prompt to
-# finish or hand it off, and one waiting on you is left alone. It never
-# closes a session.
+# Save Finish check candidates locally for review. closeout, on unless set
+# false, also checks Codex rows and sorts each finished session: one that
+# looks complete is named in the notice bar, one that may still have work
+# gets a prompt to finish or hand it off, and one waiting on you is left
+# alone. It never closes a session.
 # [finish_check]
 # collect_only = true
-# closeout = true
+# closeout = false
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings

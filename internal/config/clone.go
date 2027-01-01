@@ -51,6 +51,7 @@ func cloneConfig(cfg Config) Config {
 	out.Work.ArtifactHosts = slices.Clone(cfg.Work.ArtifactHosts)
 	out.Naming.Ask = clonePtr(cfg.Naming.Ask)
 	out.Work.PRFeedback = clonePtr(cfg.Work.PRFeedback)
+	out.FinishCheck.Closeout = clonePtr(cfg.FinishCheck.Closeout)
 	out.Integrations.GitHub = cloneIntegration(cfg.Integrations.GitHub)
 	out.Integrations.Linear = cloneIntegration(cfg.Integrations.Linear)
 	out.Integrations.Reviews.Enabled = clonePtr(cfg.Integrations.Reviews.Enabled)

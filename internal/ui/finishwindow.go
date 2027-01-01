@@ -83,7 +83,7 @@ func finishRest(st string, inWindow bool) bool {
 // or Codex with the close-out check on, that the manager started.
 func (m *Model) jevFinishCovered(sess store.Session) bool {
 	tool := historyToolFormats(m.cfg)[sess.Tool]
-	covered := tool == search.ToolClaude || tool == search.ToolCodex && m.cfg.FinishCheck.Closeout
+	covered := tool == search.ToolClaude || tool == search.ToolCodex && m.cfg.FinishCheck.ClosesOut()
 	return covered && !sess.Archived && sess.TmuxPaneID == ""
 }
 
@@ -112,7 +112,7 @@ func (m *Model) noteFinishWindow(window []store.Session) {
 // its verdicts, with a key and transcripts to read.
 func (m *Model) finishHoldActive() bool {
 	fc := m.cfg.FinishCheck
-	return m.triage && m.jevFinishCheck && fc.Closeout && !fc.CollectOnly && m.conversation != nil && m.jevAPIKey() != ""
+	return m.triage && m.jevFinishCheck && fc.ClosesOut() && !fc.CollectOnly && m.conversation != nil && m.jevAPIKey() != ""
 }
 
 // finishCheckPending is whether the check still owes this rest something: a

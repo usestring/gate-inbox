@@ -279,6 +279,7 @@ func (m *Model) openSettings() {
 		memoryGuard:          storedExperiment(m.store, store.MemoryGuardSetting),
 		arrowsStay:           m.arrowsStay,
 		snoozeOn:             m.snoozeOn,
+		followUpsOn:          m.followUpsOn,
 		skipInboxZero:        m.skipInboxZero,
 		backdropSync:         storedBackdrop(m.store) == backdropSync,
 	}
@@ -679,6 +680,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	m.focusOnEnter = m.settings.enterFocuses
 	m.arrowsStay = storedArrowsStay(m.store)
 	m.snoozeOn = m.store.SnoozeEnabled()
+	m.followUpsOn = m.store.FollowUpsEnabled()
 	m.focusView = storedFocusView(m.store)
 	m.comfortableRows = m.settings.comfortableRows
 	m.layout = normalizeLayout(m.settings.layout)

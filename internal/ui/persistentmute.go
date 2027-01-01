@@ -202,6 +202,9 @@ func (m *Model) displayStatusLabel(sess store.Session) string {
 	if label, _ := m.turnFailureNotice(sess); label != "" {
 		return label
 	}
+	if label := m.followUpLabel(sess); label != "" {
+		return label
+	}
 	return statusLabel(m.shownStatus(sess))
 }
 

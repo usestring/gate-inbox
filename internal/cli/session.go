@@ -17,6 +17,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/extension/cmdline"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/followup"
 	"github.com/usestring/gate-inbox/internal/hostmove"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -50,6 +51,7 @@ const (
 	usagePark          = "park [--dry-run] [--json]"
 	usageUnpark        = "unpark [--json]"
 	usageHibernate     = "hibernate [<session-id> | --self | --idle <duration>] [--dry-run] [--json]"
+	usageFollowUp      = "follow-up (--in <length> | --at <time> | --on <condition> <target>) --note <text> [--deadline <length|time>] [--json]\n       follow-up [<session-id>] (--show | --cancel | --now) [--json]"
 	usageGroups        = "groups [--json]"
 	usageCreateGroup   = "create-group <path> [--directory <path>] [--pin] [--json]"
 	usagePinGroup      = "pin-group <path> [--off] [--json]"
@@ -88,6 +90,10 @@ type sessionCommands interface {
 	Mute(sessionID, targetID string, muted bool) (sessioncmd.Session, error)
 	Snooze(sessionID, targetID string, until time.Time) (sessioncmd.Session, error)
 	SnoozeEnabled() bool
+	ScheduleFollowUp(sessionID string, spec followup.Spec) (sessioncmd.FollowUpResult, error)
+	FollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, bool, error)
+	CancelFollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, error)
+	RunFollowUpNow(sessionID, targetID string) error
 	Park(sessionID string, dryRun bool) (sessioncmd.ParkResult, error)
 	Unpark(sessionID string) (sessioncmd.UnparkResult, error)
 	Hibernate(sessionID, targetID string, dryRun bool) (sessioncmd.HibernateResult, error)
@@ -130,6 +136,7 @@ func sessionSection() section {
 			{name: "cleanup-children", usage: usageCleanup, about: "archive the sessions you spawned that are done, each with whatever it spawned: finished, idle and dead by default, --status to choose, --all for every one; a finished child you have read is archived on its own after a grace period anyway", run: bind(newSessions, runCleanupChildren)},
 			{name: "park", usage: usagePark, about: "stop every live agent session the manager started and record the set, so the machine can reboot; --dry-run only prints the plan; runs from any shell", run: bind(newSessions, runPark)},
 			{name: "unpark", usage: usageUnpark, about: "bring back every session park stopped, each on the conversation it held: work in flight first, only the ones interrupted told to continue, paced one at a time; runs from any shell", run: bind(newSessions, runUnpark)},
+			{name: "follow-up", usage: usageFollowUp, about: "experimental (Scheduled follow-ups): when only an external wait is left, schedule a wake-up for a time or a condition (a CI run or PR's checks finishing, a PR merging or closing, another session finishing) and end your turn; the board hibernates you and wakes you on this conversation with your note", run: bind(newSessions, runFollowUp)},
 			{name: "hibernate", usage: usageHibernate, about: "stop an idle agent to give its memory back while keeping its row, mail and claims; the next message for it, from anyone, wakes it on its conversation; --self waits for the calling session to finish its turn; --idle <duration> hibernates sessions at rest that long", run: bind(newSessions, runHibernate)},
 			{name: "groups", usage: usageGroups, about: "list the groups sessions and terminals are filed under", run: bind(newSessions, runGroups)},
 			{name: "create-group", usage: usageCreateGroup, about: "create a group so a fleet you spawn stays together in the user's list", run: bind(newSessions, runCreateGroup)},
@@ -834,6 +841,76 @@ func runPark(out io.Writer, sessions sessionCommands, args []string, sessionID s
 
 // runHibernate stops one named session, or with --idle every session that
 // has rested that long, keeping each row to wake on its next message.
+func runFollowUp(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
+	set := cmdline.NewFlagSet(usageFollowUp)
+	var req sessioncmd.FollowUpRequest
+	set.StringVar(&req.Note, "note", "", "what to check and do when it fires; it comes back word for word")
+	set.StringVar(&req.In, "in", "", "fire, or start checking, after this long, such as 20m, 2h or 1d")
+	set.StringVar(&req.At, "at", "", "fire, or start checking, at this time: 15:04, 2006-01-02 15:04 or RFC3339")
+	set.StringVar(&req.Kind, "on", "", "a condition to wait for instead of a time: run, pr_checks, pr_closed or session, followed by its target")
+	set.StringVar(&req.Deadline, "deadline", "", "when an unmet condition fires anyway, as a length after --in/--at or a time; default 24h")
+	show := set.Bool("show", false, "show the pending follow-up, else the last one")
+	cancel := set.Bool("cancel", false, "cancel the pending follow-up")
+	now := set.Bool("now", false, "operator: fire the session's pending follow-up on the board's next pass")
+	asJSON := cmdline.JSONFlag(set)
+	operands, err := parseCommand(out, set, args, 0, 1)
+	if err != nil {
+		return err
+	}
+	modes := 0
+	for _, on := range []bool{*show, *cancel, *now} {
+		if on {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return fmt.Errorf("usage: %s %s: give one of --show, --cancel and --now", program, usageFollowUp)
+	}
+	target := ""
+	if modes == 1 && len(operands) == 1 {
+		target = operands[0]
+	}
+	switch {
+	case *show:
+		info, ok, err := sessions.FollowUp(sessionID, target)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return cmdline.Emit(out, *asJSON, nil, "no follow-up")
+		}
+		return cmdline.Emit(out, *asJSON, info, sessioncmd.FormatFollowUp(info))
+	case *cancel:
+		info, err := sessions.CancelFollowUp(sessionID, target)
+		if err != nil {
+			return err
+		}
+		return cmdline.Emit(out, *asJSON, info, sessioncmd.FormatFollowUp(info))
+	case *now:
+		if err := sessions.RunFollowUpNow(sessionID, target); err != nil {
+			return err
+		}
+		return cmdline.Emit(out, *asJSON, map[string]string{"session_id": target}, "the follow-up fires on the board's next pass")
+	}
+	if req.Kind != "" {
+		if len(operands) != 1 {
+			return fmt.Errorf("usage: %s %s: --on %s needs its target", program, usageFollowUp, req.Kind)
+		}
+		req.Target = operands[0]
+	} else if len(operands) != 0 {
+		return fmt.Errorf("usage: %s %s: a time follow-up takes no target", program, usageFollowUp)
+	}
+	spec, err := sessioncmd.ParseFollowUp(req, time.Now())
+	if err != nil {
+		return fmt.Errorf("usage: %s %s: %w", program, usageFollowUp, err)
+	}
+	result, err := sessions.ScheduleFollowUp(sessionID, spec)
+	if err != nil {
+		return err
+	}
+	return cmdline.Emit(out, *asJSON, result, sessioncmd.FormatFollowUp(result.FollowUp)+"\n"+result.Sleep)
+}
+
 func runHibernate(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := cmdline.NewFlagSet(usageHibernate)
 	self := set.Bool("self", false, "hibernate the calling session once it returns to its prompt")

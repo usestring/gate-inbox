@@ -91,6 +91,12 @@ func (m *Model) inTriageRotation(sess store.Session) bool {
 	if m.isChoreRest(sess) && !m.triageKeepAlives {
 		return false
 	}
+	// A session that scheduled a follow-up ended its turn to wait on that,
+	// not on the operator; handing it over would also keep it from
+	// hibernating. A question it asks still comes up.
+	if _, waiting := m.followUps[sess.ID]; waiting && m.triageStateOf(sess) != status.Waiting {
+		return false
+	}
 	if normalizeTriageOrder(m.triageOrder) == triageOrderQuestionsOnly {
 		return m.triageStateOf(sess) == status.Waiting
 	}

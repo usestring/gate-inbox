@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/usestring/gate-inbox/extension"
+	"github.com/usestring/gate-inbox/internal/followup"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 )
 
@@ -24,6 +25,8 @@ import (
 type fakeSessions struct {
 	snoozedUntil time.Time
 	snoozeOn     bool
+	followUpSpec followup.Spec
+	followUpNow  string
 	callerID     string
 	targetID     string
 	groupedIDs   []string
@@ -286,6 +289,20 @@ func (f *fakeSessions) Snooze(sessionID, targetID string, until time.Time) (sess
 }
 
 func (f *fakeSessions) SnoozeEnabled() bool { return f.snoozeOn }
+func (f *fakeSessions) ScheduleFollowUp(sessionID string, spec followup.Spec) (sessioncmd.FollowUpResult, error) {
+	f.followUpSpec = spec
+	return sessioncmd.FollowUpResult{FollowUp: sessioncmd.FollowUpInfo{ID: 1, SessionID: sessionID, Note: spec.Note, State: "pending"}, Sleep: "end your turn now"}, nil
+}
+func (f *fakeSessions) FollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, bool, error) {
+	return sessioncmd.FollowUpInfo{}, false, nil
+}
+func (f *fakeSessions) CancelFollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, error) {
+	return sessioncmd.FollowUpInfo{ID: 1, SessionID: sessionID, State: "cancelled"}, nil
+}
+func (f *fakeSessions) RunFollowUpNow(sessionID, targetID string) error {
+	f.followUpNow = targetID
+	return nil
+}
 
 func (f *fakeSessions) Groups(sessionID string) ([]sessioncmd.Group, error) {
 	f.callerID = sessionID
@@ -922,7 +939,7 @@ func TestSpawnTasksReachCreate(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands()
 	registered := []string{
-		"sessions", "spawn", "send", "read", "send-children", "place", "group", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "move", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "hibernate",
+		"sessions", "spawn", "send", "read", "send-children", "place", "group", "answer", "dismiss", "wait", "message-status", "kill", "revive", "migrate", "move", "accounts", "providers", "switch-account", "archive", "mute", "cleanup-children", "park", "unpark", "follow-up", "hibernate",
 		"groups", "create-group", "pin-group", "delete-group", "task", "reserve", "release-files", "reservations", "terminal",
 		"rename", "priority", "sweep", "tokens", "config", "db", "pi-rule-counts", "stop", "_finish-stop", "children", "inbox", "pr-owner", "pr-feedback",
 	}
@@ -1100,5 +1117,35 @@ func TestRunDismissTakesAnOptionalMessage(t *testing.T) {
 	}
 	if err := runDismiss(&bytes.Buffer{}, fake, []string{"s9"}, "cafe0001"); err != nil || fake.message != "" {
 		t.Fatalf("dismiss without a message: %v, message %q", err, fake.message)
+	}
+}
+
+// follow-up --on takes its target as the operand; a time follow-up takes
+// none, and --show, --cancel and --now are one at a time.
+func TestFollowUpSchedulesATimeOrACondition(t *testing.T) {
+	fake := &fakeSessions{}
+	asked := time.Now()
+	if err := runFollowUp(&bytes.Buffer{}, fake, []string{"--in", "30m", "--note", "check the deploy"}, "cafe0001"); err != nil {
+		t.Fatalf("follow-up --in: %v", err)
+	}
+	if left := fake.followUpSpec.At.Sub(asked); fake.followUpSpec.Kind != "" || left < 30*time.Minute || left > 31*time.Minute {
+		t.Fatalf("follow-up --in 30m = %+v", fake.followUpSpec)
+	}
+	fake = &fakeSessions{}
+	if err := runFollowUp(&bytes.Buffer{}, fake, []string{"--on", "run", "--note", "read the logs", "octo/app/runs/7"}, "cafe0001"); err != nil {
+		t.Fatalf("follow-up --on run: %v", err)
+	}
+	if fake.followUpSpec.Kind != "run" || fake.followUpSpec.Target != "octo/app/runs/7" {
+		t.Fatalf("follow-up --on run = %+v", fake.followUpSpec)
+	}
+	if err := runFollowUp(&bytes.Buffer{}, &fakeSessions{}, []string{"--in", "5m", "--note", "x", "octo/app#1"}, "cafe0001"); err == nil {
+		t.Fatal("a time follow-up with a target was accepted")
+	}
+	if err := runFollowUp(&bytes.Buffer{}, &fakeSessions{}, []string{"--show", "--cancel"}, "cafe0001"); err == nil {
+		t.Fatal("--show with --cancel was accepted")
+	}
+	fake = &fakeSessions{}
+	if err := runFollowUp(&bytes.Buffer{}, fake, []string{"beef1234", "--now"}, ""); err != nil || fake.followUpNow != "beef1234" {
+		t.Fatalf("follow-up --now = %q %v", fake.followUpNow, err)
 	}
 }

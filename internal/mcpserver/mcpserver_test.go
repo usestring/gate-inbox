@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/extension/all"
+	"github.com/usestring/gate-inbox/internal/followup"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
@@ -130,6 +131,8 @@ type fakeSessionCommands struct {
 	mutedID        string
 	snoozedUntil   time.Time
 	snoozeOn       bool
+	followUpsOn    bool
+	followUp       followUpCalls
 	muted          bool
 	groupPath      string
 	groupDir       string
@@ -343,6 +346,25 @@ func (f *fakeSessionCommands) Snooze(_ string, id string, until time.Time) (sess
 }
 
 func (f *fakeSessionCommands) SnoozeEnabled() bool { return f.snoozeOn }
+
+// followUpCalls is what the follow-up methods were handed.
+type followUpCalls struct {
+	caller, cancelled string
+	spec              followup.Spec
+}
+
+func (f *fakeSessionCommands) FollowUpsEnabled() bool { return f.followUpsOn }
+func (f *fakeSessionCommands) ScheduleFollowUp(sessionID string, spec followup.Spec) (sessioncmd.FollowUpResult, error) {
+	f.followUp.caller, f.followUp.spec = sessionID, spec
+	return sessioncmd.FollowUpResult{FollowUp: sessioncmd.FollowUpInfo{ID: 1, SessionID: sessionID, Note: spec.Note, State: "pending"}, Sleep: "end your turn now"}, nil
+}
+func (f *fakeSessionCommands) FollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, bool, error) {
+	return sessioncmd.FollowUpInfo{}, false, nil
+}
+func (f *fakeSessionCommands) CancelFollowUp(sessionID, targetID string) (sessioncmd.FollowUpInfo, error) {
+	f.followUp.cancelled = sessionID
+	return sessioncmd.FollowUpInfo{ID: 1, SessionID: sessionID, State: "cancelled"}, nil
+}
 
 // mute_session with for or until is a snooze: the end is worked out and
 // handed to its own call, and an unmute that also names an end is refused

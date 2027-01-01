@@ -71,6 +71,8 @@ const (
 	LowerPriority Action = "lower_priority"
 	Mute          Action = "mute"
 	Snooze        Action = "snooze"
+	FollowUpNow   Action = "follow_up_now"
+	FollowUpStop  Action = "follow_up_cancel"
 	UnmuteAll     Action = "unmute_all"
 	CopySessionID Action = "copy_session_id"
 	CopyJev       Action = "copy_jev"
@@ -301,6 +303,8 @@ var Catalog = []Binding{
 	{ContextList, Priority, []string{"ctrl+p"}, "cycle priority: high → low → none (tiers set in Settings)", false},
 	{ContextList, Mute, []string{"ctrl+m"}, "mute / unmute: keep it out of triage until unmuted", false},
 	{ContextList, Snooze, []string{"ctrl+alt+z"}, "snooze: mute it for 1h → 4h → 1d → off, or until it asks or errors", false},
+	{ContextList, FollowUpNow, []string{"ctrl+alt+j"}, "run its scheduled follow-up now, waking it with its note", false},
+	{ContextList, FollowUpStop, []string{"ctrl+alt+x"}, "cancel its scheduled follow-up", false},
 	{ContextList, UnmuteAll, []string{"alt+m"}, "unmute every muted session listed", false},
 	{ContextList, QuickInput, []string{"ctrl+z"}, "hotkey menu", false},
 	{ContextList, RenameSelf, []string{"ctrl+alt+r"}, "rename it after its conversation", false},

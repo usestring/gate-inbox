@@ -110,6 +110,9 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 		return row.sess.ID != "" && !row.sess.Archived
 	case keymap.Snooze:
 		return m.snoozeOn && row.sess.ID != "" && !row.sess.Archived
+	case keymap.FollowUpNow, keymap.FollowUpStop:
+		_, pending := m.followUps[row.sess.ID]
+		return m.followUpsOn && pending && !row.sess.Archived
 	case keymap.UnmuteAll:
 		for _, sess := range m.searchedListedSessions() {
 			if sess.Muted && !sess.Archived {

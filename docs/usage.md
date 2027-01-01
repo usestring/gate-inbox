@@ -42,6 +42,7 @@ archive and `ctrl+alt+r` rename. Keys an agent CLI relies on (`ctrl+r`, `ctrl+w`
 | `alt+.` | Skip it for now (mute, or mark finished idle), from the list or inside a session |
 | `ctrl+m` | Mute / unmute: keep this session out of triage until you unmute it. Its row stays on the list and reads `muted`; `gate-inbox mute <session-id>` does the same from a shell, and `--off` puts it back |
 | `ctrl+alt+z` | Snooze, with the Timed snooze experiment on: mute it for an hour; press again for four hours, a day, then unmuted. Its row reads `muted until 14:30`, and it is back in triage then, or sooner if it stops on a question or errors. `gate-inbox mute <session-id> --for 4h` (or `--until 17:00`) does the same from a shell |
+| `ctrl+alt+j` / `ctrl+alt+x` | With the Scheduled follow-ups experiment on, on a row with a follow-up pending: run it now, waking the session with its note, or cancel it (see [Scheduled follow-ups](#scheduled-follow-ups)) |
 | `ctrl+.` (or `§`) | Hand over the focused or selected session and open the next one that needs you. Works in triage or with `on leaving a session` set to `next`. Without an active queue, the key returns a focused session to the list. |
 | `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. In triage it stops the drain rather than moving on, so a key pressed to get out never hands the next session over. In an adopted pane attached with `ctrl+a` too, and only there: the same pane in your own terminal keeps the key |
 | tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
@@ -555,6 +556,38 @@ Only a session that died is marked, never one you ended. The board tells them ap
 - **Unclear, marked:** nothing settles it either way, such as a stopped job's status. The row says what is known and when it was last seen.
 
 The exit status comes from the pane's launch script, which records the agent's status in `hooks/<id>.exit` under the config directory before it drops to the shell.
+
+## Scheduled follow-ups
+
+A session whose work is done except for an outside wait, such as CI, a pull request's checks or merge, another session, or a set time, can schedule a follow-up and end its turn instead of sitting up to poll. The board hibernates it, checks the wait itself without spending model tokens, and wakes it on the same conversation with its note and what happened. It is experimental and ships off: turn on **Scheduled follow-ups** in Settings → Experimental features (the setting `experimental_follow_ups` = `on` in the state database). A session's MCP tools pick the switch up on their next start. With it off, nothing can be scheduled, but a follow-up scheduled while it was on still fires.
+
+A session schedules one with the MCP `schedule_follow_up` tool, or from its shell:
+
+```sh
+gate-inbox follow-up --in 30m --note "check the deploy finished and tell the user"
+gate-inbox follow-up --on pr_checks octo/app#123 --deadline 4h --note "merge if green, else fix what failed"
+gate-inbox follow-up --on run https://github.com/octo/app/actions/runs/456 --note "read the logs"
+gate-inbox follow-up --on session 1a2b3c4d --note "review what it built"
+```
+
+`--in` or `--at` gives the time: the moment a time follow-up fires, or when the board first checks a condition (the default is now). The conditions are:
+
+| Condition | Target | Met when |
+|---|---|---|
+| `run` | `owner/repo/runs/123` or the run's URL | the Actions run completes |
+| `pr_checks` | `owner/repo#123` or the PR's URL | its checks pass or fail, or it is merged or closed |
+| `pr_closed` | the same | it is merged or closed |
+| `session` | a session id | that session ends its turn, dies, is archived or is gone |
+
+A condition also fires at its deadline (default 24 hours after its first check) if it has not been met, and at once if its subject cannot exist (a deleted run, a missing pull request). If it cannot be checked, for example because `gh` is logged out or rate limited, the board retries with backoff and fires at the deadline with the reason; it never drops a follow-up quietly. Nothing is more than 7 days ahead. Conditions use the GitHub integration (`gh`); with it off, a GitHub condition fires at its deadline saying it could not be checked.
+
+A session has at most one follow-up pending: scheduling again replaces it. That is how a wake that finds nothing to act on waits again in one call, usually with a condition rather than another guess at a time. The wake note carries the previous follow-up's result and how many have run in a row; after 12 in a row within a day, further ones are refused so a session cannot loop forever. The note approves nothing: it is a reminder from the session to itself.
+
+Once the session has rested at its prompt for 90 seconds, the board hibernates it, subject to the same checks as any hibernation: a session with background work running, a dialog up, a draft typed, or the one you are in stays up, and its follow-up arrives in its inbox when it fires. A time follow-up due within a few minutes does not hibernate it at all. Triage leaves a waiting session out of its walk until the follow-up fires, unless the session asks a question. A tool that declares no `activity_cutoff` cannot schedule one, since the board could never type the note in. The row reads `follow-up 14:30`, `waiting on PR checks`, `waiting on a CI run`, `waiting on a PR merge` or `waiting on a session`, or `follow-up check failing` after three failed checks in a row. `ctrl+alt+j` fires it now and `ctrl+alt+x` cancels it; `gate-inbox follow-up <session-id> --show`, `--cancel` or `--now` do the same from a shell.
+
+Follow-ups live in the state database, so they survive closing the board, a restart and a sleeping machine. The board checks them every 30 seconds while it runs. One that came due while the board was closed or the machine slept fires on the first pass after, and its note says how late it is. Each fires at most once: firing and queueing its message are one transaction. Wakes go through the same relaunch pacing as any hibernated session with mail, and a pass fires at most three. Archiving a session cancels its follow-up. A session that dies keeps it, and the message waits in its inbox until it is revived. Waking a session early (you type into it, or a message arrives) leaves its follow-up pending, and the board hibernates it again once it rests. Sessions cannot schedule follow-ups until the board has applied its state database migration 15.
+
+There is no shell-command condition. A condition the board ran would be a command chosen by an agent, run unattended outside the agent's sandbox and permission prompts, by the board's own process, on every pass. The typed conditions cover the common waits with no code execution, and a session that needs a custom check can schedule a time follow-up and run that check itself when it wakes, under its usual permissions.
 
 ## Archiving without being asked
 

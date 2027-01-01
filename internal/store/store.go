@@ -233,6 +233,8 @@ type Store struct {
 	// selfSnooze is set once sessions has its self_snooze_until column; see
 	// hasSelfSnooze.
 	selfSnooze atomic.Bool
+	// followUps is set once the follow_ups table is seen; see hasFollowUps.
+	followUps atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.

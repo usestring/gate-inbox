@@ -23,6 +23,12 @@ CREATE UNIQUE INDEX file_reservations_holder ON file_reservations (session_id, p
 === index file_reservations_live on file_reservations
 CREATE INDEX file_reservations_live ON file_reservations (expires_at)
 
+=== index follow_ups_one_pending on follow_ups
+CREATE UNIQUE INDEX follow_ups_one_pending ON follow_ups (session_id) WHERE state = 'pending'
+
+=== index follow_ups_session on follow_ups
+CREATE INDEX follow_ups_session ON follow_ups (session_id, id)
+
 === index forge_prs_age on forge_prs
 CREATE INDEX forge_prs_age ON forge_prs (fetched_at)
 
@@ -179,6 +185,29 @@ CREATE INDEX token_events_at ON token_events (at)
   index file_reservations_holder unique=1 origin=c partial=0 (session_id, pattern)
   index file_reservations_live unique=0 origin=c partial=0 (expires_at)
   index sqlite_autoindex_file_reservations_1 unique=1 origin=pk partial=0 (id)
+
+=== table follow_ups
+   0 id                           INTEGER  notnull=0 default=NULL pk=1
+   1 session_id                   TEXT     notnull=1 default=NULL pk=0
+   2 note                         TEXT     notnull=1 default=NULL pk=0
+   3 kind                         TEXT     notnull=1 default=NULL pk=0
+   4 target                       TEXT     notnull=1 default='' pk=0
+   5 not_before                   INTEGER  notnull=1 default=NULL pk=0
+   6 deadline                     INTEGER  notnull=1 default=0 pk=0
+   7 state                        TEXT     notnull=1 default='pending' pk=0
+   8 next_check                   INTEGER  notnull=1 default=0 pk=0
+   9 checks                       INTEGER  notnull=1 default=0 pk=0
+  10 failures                     INTEGER  notnull=1 default=0 pk=0
+  11 last_seen                    TEXT     notnull=1 default='' pk=0
+  12 last_error                   TEXT     notnull=1 default='' pk=0
+  13 outcome                      TEXT     notnull=1 default='' pk=0
+  14 chain                        INTEGER  notnull=1 default=0 pk=0
+  15 previous                     TEXT     notnull=1 default='' pk=0
+  16 created_at                   INTEGER  notnull=1 default=NULL pk=0
+  17 ended_at                     INTEGER  notnull=1 default=0 pk=0
+  18 message_id                   INTEGER  notnull=1 default=0 pk=0
+  index follow_ups_one_pending unique=1 origin=c partial=1 (session_id)
+  index follow_ups_session unique=0 origin=c partial=0 (session_id, id)
 
 === table forge_prs
    0 key                          TEXT     notnull=0 default=NULL pk=1

@@ -1105,9 +1105,12 @@ type Model struct {
 	// noticesSeen is the one-time notices about defaults already shown
 	// (defaultnotice.go), read from the store on first use.
 	noticesSeen map[string]bool
-	// classifierNoticeUntil holds the finish check back while its notice
-	// is up, so it can be turned off before it first sends anything.
-	classifierNoticeUntil time.Time
+	// classifierNotice is the classifier notice's text while it waits for
+	// a key press on screen; empty once read or never raised.
+	classifierNotice string
+	// finishCheckWaits is whether the finish check holds its sends for that
+	// notice (refreshFinishCheckWaits).
+	finishCheckWaits bool
 	// prFeedbackActed is set off the event loop when a PR refresh carries
 	// feedback for a session, so the loop can raise its notice.
 	prFeedbackActed *atomic.Bool
@@ -1826,6 +1829,7 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		waitForReplies:    storedExperiment(st, waitForRepliesSetting),
 	}
 	model.watchPRFeedback()
+	model.refreshFinishCheckWaits()
 	model.poller.tools = cfg.Tools
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
@@ -3813,6 +3817,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.ackClassifierNotice()
 		m.replies.hold = nil
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()

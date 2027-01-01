@@ -36,6 +36,7 @@ func finishWindowModel(t *testing.T, n int) (*Model, *time.Time) {
 	if err := m.store.SetSetting(store.FinishCheckSetting, "on"); err != nil {
 		t.Fatal(err)
 	}
+	m.refreshFinishCheckWaits()
 	m.cfg.FinishCheck.Closeout = new(true)
 	m.jevSavedKey, m.clefSavedKey = "fake-saved-jev-key", "fake-saved-clef-key"
 	if m.conversation == nil {

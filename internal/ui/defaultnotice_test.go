@@ -69,9 +69,13 @@ func runFinishCheck(m *Model) bool {
 	return true
 }
 
-// A finish check that is on only because it ships on sends nothing until its
-// notice has been shown and has had its time on screen; after that it runs.
-func TestAnUnsetFinishCheckWaitsForItsNotice(t *testing.T) {
+// readNotice stands in for a key press on the board: Update acknowledges the
+// classifier notice before the key acts.
+func readNotice(m *Model) { m.ackClassifierNotice() }
+
+// A finish check on only because it ships on sends nothing until a key has
+// been pressed with its notice on screen, however long nobody is there.
+func TestAnUnsetFinishCheckWaitsForItsNoticeToBeRead(t *testing.T) {
 	m, calls := finishCheckTurn(t, noticeStore(t))
 	if runFinishCheck(m) || *calls != 0 {
 		t.Fatalf("the first pass asked the classifier before the notice (calls %d)", *calls)
@@ -79,13 +83,97 @@ func TestAnUnsetFinishCheckWaitsForItsNotice(t *testing.T) {
 	if !strings.Contains(m.errBar.text, classifierNoticeWords) || !strings.Contains(strings.ToLower(m.errBar.text), "the finish check") {
 		t.Fatalf("status = %q, want the classifier notice", m.errBar.text)
 	}
-	if runFinishCheck(m) || *calls != 0 {
-		t.Fatal("the check ran while its notice was still up")
-	}
 	start := m.now()
-	m.clock = func() time.Time { return start.Add(adoptOfferFor + time.Second) }
+	m.clock = func() time.Time { return start.Add(6 * time.Hour) }
+	if runFinishCheck(m) || *calls != 0 {
+		t.Fatal("the check ran with nobody there to read its notice")
+	}
+	readNotice(m)
 	if !runFinishCheck(m) || *calls != 1 {
-		t.Fatalf("the check did not run once its notice had been shown (calls %d)", *calls)
+		t.Fatalf("the check did not run once its notice was read (calls %d)", *calls)
+	}
+}
+
+// A toast that covers the notice doesn't count as the notice being read: a
+// key pressed over it releases nothing, and the notice comes back once the
+// status bar is clear.
+func TestACoveredClassifierNoticeIsNotRead(t *testing.T) {
+	m, calls := finishCheckTurn(t, noticeStore(t))
+	runFinishCheck(m)
+	m.reportDone("another toast")
+	readNotice(m)
+	if runFinishCheck(m) || *calls != 0 {
+		t.Fatalf("a key over another toast released the check (calls %d)", *calls)
+	}
+	if m.errBar.text != "another toast" {
+		t.Fatalf("the finish check hid another toast: status %q", m.errBar.text)
+	}
+	m.errBar.text = ""
+	if runFinishCheck(m) || !strings.Contains(m.errBar.text, classifierNoticeWords) {
+		t.Fatalf("the notice did not come back over a clear status bar: %q", m.errBar.text)
+	}
+	readNotice(m)
+	if !runFinishCheck(m) || *calls != 1 {
+		t.Fatalf("the check did not run once its notice was read (calls %d)", *calls)
+	}
+}
+
+// If the read can't be saved, the notice stays unread and the text stays put.
+func TestAClassifierNoticeThatCannotBeSavedStaysUnread(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, calls := finishCheckTurn(t, st)
+	runFinishCheck(m)
+	st.Close()
+	readNotice(m)
+	if m.noticeSeen(noticeClassifier) || m.classifierNotice == "" {
+		t.Fatal("a notice whose read failed to save counts as read")
+	}
+	if !strings.Contains(m.errBar.text, "saving a notice as shown") {
+		t.Fatalf("status = %q, want the save error", m.errBar.text)
+	}
+	if runFinishCheck(m) || *calls != 0 {
+		t.Fatalf("the check ran after the read failed to save (calls %d)", *calls)
+	}
+}
+
+// An unread notice comes back after a restart; a read one does not.
+func TestAnUnreadClassifierNoticeSurvivesARestart(t *testing.T) {
+	st := noticeStore(t)
+	m, _ := finishCheckTurn(t, st)
+	runFinishCheck(m)
+	restarted, _ := finishCheckTurn(t, st)
+	if runFinishCheck(restarted) || !strings.Contains(restarted.errBar.text, classifierNoticeWords) {
+		t.Fatalf("an unread notice did not come back after a restart: %q", restarted.errBar.text)
+	}
+	readNotice(restarted)
+	st.FlushWrites()
+	again, againCalls := finishCheckTurn(t, st)
+	if !runFinishCheck(again) || *againCalls != 1 {
+		t.Fatalf("a read notice held the check after a restart (calls %d)", *againCalls)
+	}
+	if strings.Contains(again.errBar.text, classifierNoticeWords) {
+		t.Fatal("a read notice was shown again after a restart")
+	}
+}
+
+// While the check holds its sends, a finished row is not held back from the
+// inbox for a verdict that isn't coming.
+func TestAHeldFinishCheckDoesNotDelayTheInbox(t *testing.T) {
+	m, _ := finishCheckTurn(t, noticeStore(t))
+	m.triage = true
+	m.cfg.FinishCheck.Closeout = new(true)
+	m.refreshFinishCheckWaits()
+	sess := m.sessions[0]
+	if !m.finishHoldUntil(sess, m.now(), true).IsZero() {
+		t.Fatal("a finished row was held for a check waiting on its notice")
+	}
+	runFinishCheck(m)
+	readNotice(m)
+	if !m.finishHoldActive() {
+		t.Fatal("the hold stayed off after the notice was read")
 	}
 }
 
@@ -105,7 +193,7 @@ func TestAFinishCheckTurnedOnRunsWithoutANotice(t *testing.T) {
 }
 
 // Smart copy on by default shows the notice on the first press and sends
-// nothing; the next press copies. One turned on copies on the first press.
+// nothing; the next press, which reads the notice, copies. One turned on copies on the first press.
 func TestAnUnsetSmartCopyShowsItsNoticeBeforeItSends(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -131,6 +219,7 @@ func TestAnUnsetSmartCopyShowsItsNoticeBeforeItSends(t *testing.T) {
 			if noticed := strings.Contains(m.errBar.text, classifierNoticeWords); noticed != (tt.stored == "") {
 				t.Fatalf("first press status = %q", m.errBar.text)
 			}
+			readNotice(m)
 			pressCopy(t, m, sess)
 			if *calls != 1 {
 				t.Fatalf("second press: %d classifier calls, want 1", *calls)

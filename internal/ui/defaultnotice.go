@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/store"
@@ -63,7 +64,8 @@ func (m *Model) showNotice(notice, text string) {
 }
 
 // markNoticeShown records notice as shown, for a caller that puts its own
-// text on the status bar.
+// text on the status bar. One that can't be saved stays unshown here too, so
+// it comes back rather than counting as read on this run only.
 func (m *Model) markNoticeShown(notice string) error {
 	m.noticeSeen(notice)
 	m.noticesSeen[notice] = true
@@ -75,7 +77,11 @@ func (m *Model) markNoticeShown(notice string) error {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	return m.queueSetting(defaultNoticesSeenSetting, strings.Join(keys, ","))
+	if err := m.queueSetting(defaultNoticesSeenSetting, strings.Join(keys, ",")); err != nil {
+		delete(m.noticesSeen, notice)
+		return err
+	}
+	return nil
 }
 
 // noticeDue reports whether the default behind notice is acting for the first
@@ -107,14 +113,10 @@ func (m *Model) settingsKey() string {
 	return m.keyFor(keymap.ContextList, keymap.Settings)
 }
 
-// classifierHeld reports whether a send to the classifier that setting would
-// make must wait. A switch the operator turned on sends at once. One that is
-// on only because it ships on holds its first send and raises the notice
-// instead, so no session text leaves before the operator has read where it
-// goes; background is for the finish check, which also waits out the notice
-// so the operator has time to turn it off before it asks about anything.
-// The copy key sends on the next press: the operator asked for that one.
-func (m *Model) classifierHeld(setting string, background bool) bool {
+// classifierWaiting reports whether setting is on only because it ships on
+// and the classifier notice has not been read yet. An unreadable setting
+// counts as waiting: no session text goes out on a guess.
+func (m *Model) classifierWaiting(setting string) bool {
 	if m.store == nil {
 		return false
 	}
@@ -122,15 +124,58 @@ func (m *Model) classifierHeld(setting string, background bool) bool {
 	if err != nil {
 		return true
 	}
-	if value != "" {
+	return value == "" && !m.noticeSeen(noticeClassifier)
+}
+
+// classifierHeld reports whether a send to the classifier that setting would
+// make must wait, and puts the notice up while it does. A switch the operator
+// turned on sends at once. One on only because it ships on sends nothing
+// until a key has been pressed with the notice on screen (ackClassifierNotice):
+// a notice nobody was there to read, or one another toast covered, holds the
+// text back. A key the operator pressed puts it up at once; the finish check
+// only over an empty status bar, so it waits out another toast, not hides it.
+func (m *Model) classifierHeld(setting string, background bool) bool {
+	if !m.classifierWaiting(setting) {
 		return false
 	}
-	if !m.noticeSeen(noticeClassifier) {
-		m.showNotice(noticeClassifier, m.classifierNoticeText())
-		m.classifierNoticeUntil = m.now().Add(adoptOfferFor)
-		return true
+	if m.classifierNotice == "" || !background || m.errBar.text == "" {
+		m.classifierNotice = m.classifierNoticeText()
+		m.reportDone(m.classifierNotice)
 	}
-	return background && m.now().Before(m.classifierNoticeUntil)
+	return true
+}
+
+// ackClassifierNotice runs on every key press, before the key acts: a press
+// while the classifier notice is on screen records it as read and lets the
+// held sends go, the press itself included. If that can't be saved the notice
+// stays unread, so it is shown again, on this run and after a restart.
+func (m *Model) ackClassifierNotice() {
+	if m.classifierNotice == "" || m.errBar.text != m.classifierNotice || !m.classifierNoticeOnScreen() {
+		return
+	}
+	if err := m.markNoticeShown(noticeClassifier); err != nil {
+		m.errBar.text = "saving a notice as shown: " + err.Error()
+		return
+	}
+	m.classifierNotice = ""
+	m.refreshFinishCheckWaits()
+}
+
+// classifierNoticeOnScreen is whether the status line is drawn and carries
+// the notice: the list and a focused pane draw it, and a scrolled pane or a
+// resize hint can take its place.
+func (m *Model) classifierNoticeOnScreen() bool {
+	if m.mode != modeList && m.mode != modeFocus {
+		return false
+	}
+	return strings.Contains(ansi.Strip(m.statusLine()), m.classifierNotice)
+}
+
+// refreshFinishCheckWaits caches whether the finish check is waiting on its
+// notice, for finishHoldActive, which the view reads too often for a store
+// read. It is set at start, on a Settings save and when the notice is read.
+func (m *Model) refreshFinishCheckWaits() {
+	m.finishCheckWaits = m.jevFinishCheck && m.classifierWaiting(store.FinishCheckSetting)
 }
 
 // classifierNoticeText names the switches on only by default, since those are

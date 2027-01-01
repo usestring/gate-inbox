@@ -112,7 +112,9 @@ func (m *Model) noteFinishWindow(window []store.Session) {
 // its verdicts, with a key and transcripts to read.
 func (m *Model) finishHoldActive() bool {
 	fc := m.cfg.FinishCheck
-	return m.triage && m.jevFinishCheck && fc.ClosesOut() && !fc.CollectOnly && m.conversation != nil && m.jevAPIKey() != ""
+	// While the check holds its sends for the notice no verdict is coming,
+	// so a finished row goes to the inbox as if the check were off.
+	return m.triage && m.jevFinishCheck && !m.finishCheckWaits && fc.ClosesOut() && !fc.CollectOnly && m.conversation != nil && m.jevAPIKey() != ""
 }
 
 // finishCheckPending is whether the check still owes this rest something: a

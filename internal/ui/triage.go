@@ -768,8 +768,11 @@ func (m *Model) triageHandable(row treeRow, leftID string, tried map[string]bool
 			// A live parent takes its children's results. A dialog needs a
 			// direct handoff if relays are off, or if the parent is sitting
 			// out the drain and the dialog is still waiting on a person.
-			directDialog := row.sess.Status == status.Waiting && (!m.cfg.Delivery.RelaysChildDialogs() ||
-				parent.Status == status.Delegating && !m.parentOwns(row.sess, m.now()))
+			// One the parent has put to the operator is answered on the
+			// parent's row instead; see heldask.go.
+			directDialog := row.sess.Status == status.Waiting && !m.parentHolds(row.sess, m.now()) &&
+				(!m.cfg.Delivery.RelaysChildDialogs() ||
+					parent.Status == status.Delegating && !m.parentOwns(row.sess, m.now()))
 			// A finished child of a delegating parent is the result the
 			// parent is blocked waiting for. Its pane sits at a prompt, so
 			// handing it over directly cannot interrupt a turn; without

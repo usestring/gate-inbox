@@ -554,7 +554,7 @@ func childAnswerNote(d config.Delivery) string {
 	if d.RelaysChildDialogs() {
 		return ""
 	}
-	return " Child dialog relays are off, so your user already has what you would ask them on the board: leave it to them there, and relay only when they tell you to."
+	return " Child dialog relays are off, so your user already has what you would ask them on the board: leave it to them there, and relay only when they tell you to. If you already asked them anyway, relay their answer with relay: true: the board shows them only your copy meanwhile."
 }
 
 // withSteering is instructions with the launch steering for style's CLI

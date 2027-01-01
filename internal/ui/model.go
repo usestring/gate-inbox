@@ -561,6 +561,10 @@ type Model struct {
 	// empty for a session whose pane could not be captured, which leaves the
 	// row with the operator where a missing reading belongs.
 	answerableWait map[string]bool
+	// heldAsks and heldSeen say which waiting child's question its parent
+	// has put to the operator word for word; see parentHolds.
+	heldAsks       map[string]string
+	heldSeen       map[string]time.Time
 	triageLiveness triageLiveness
 	// choreRests marks each session whose latest turn a board chore started
 	// -- a prompt-cache keep-alive -- after the operator's last turn on it,
@@ -1501,6 +1505,7 @@ type refreshMsg struct {
 	workingActivity  map[string]string
 	nativeApprovals  map[string]*relayask.NativeApproval
 	answerableWait   map[string]bool
+	heldAsks         map[string]string
 	triageLiveness   triageLiveness
 	recovery         recoveryPoll
 	choreRests       map[string]time.Time
@@ -3135,6 +3140,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateWorkingActivity(msg.workingActivity)
 		m.nativeApprovals = msg.nativeApprovals
 		m.answerableWait = msg.answerableWait
+		m.noteHeldAsks(msg.heldAsks, time.Now())
 		// A late refresh must not undo a newer scan failure.
 		if msg.triageLiveness.at.After(m.triageLiveness.at) {
 			m.triageLiveness = msg.triageLiveness

@@ -45,6 +45,10 @@ Call `mcp__gate-inbox__answer_session` on the child with `relay` true:
 
 Never pass an answer your user did not give, and never answer before they have.
 
+While your copy is open, the board shows your user only your question and folds the child's away, so key
+the answer back as soon as it comes. If you do not within about a minute and a half, the child's dialog
+goes back on their board.
+
 ## 5. When it is refused
 
 Read the refusal and do exactly what it says; do not retry the same call.

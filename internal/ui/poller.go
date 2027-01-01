@@ -1063,6 +1063,9 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 	// stands for as long as nobody answers it, and the fold has to keep
 	// deciding about it the whole time.
 	answerableWait := make(map[string]bool)
+	// passStatus is the status this pass reads off each row, for the
+	// held-question match after the loop; see heldChildAsks.
+	passStatus := make(map[string]string, len(sessions))
 	askQuestions := make(map[string][]convo.AskQuestion)
 	askReads := make(map[string]*askRead)
 	nativeApprovals := make(map[string]*relayask.NativeApproval)
@@ -1394,6 +1397,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 				}
 			}
 		}
+		passStatus[sess.ID] = newStatus
 		if newStatus != sess.Status {
 			step = time.Now()
 			state := store.DerivedState{ID: sess.ID, Status: newStatus}
@@ -1609,6 +1613,7 @@ func (p *poller) refreshPass(stat *passStat, force bool) tea.Msg {
 		workingActivity:  workingActivity,
 		nativeApprovals:  nativeApprovals,
 		answerableWait:   answerableWait,
+		heldAsks:         p.heldChildAsks(sessions, passStatus),
 		triageLiveness:   triagePanes,
 		recovery:         p.recoveryPoll(sessions, selectedID, liveRecovery),
 		choreRests:       choreRests,

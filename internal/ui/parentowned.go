@@ -44,7 +44,8 @@ import (
 // question to the operator and key back what they chose. Folding it away made
 // the operator wait on that round trip, and answer in the parent's pane a
 // question the child's own pane was already showing them. Shown in triage, it
-// is answered where it was asked, and the parent's copy of it is moot.
+// is answered where it was asked. Once the parent has put its copy to the
+// operator, though, that copy is the one shown; see heldask.go.
 //
 // And the fold is not forever. A parent that has been told and has not acted
 // is indistinguishable, from here, from one that never will, so a question
@@ -98,6 +99,11 @@ func (m *Model) scanSawLive(sess store.Session, now time.Time) bool {
 // parentOwns reports whether child's question is its parent's to answer right
 // now, which is what lets triage leave it out.
 func (m *Model) parentOwns(child store.Session, now time.Time) bool {
+	// A question the parent has already put to the operator is answered on
+	// the parent's row, whatever it is headed; see heldask.go.
+	if m.parentHolds(child, now) {
+		return true
+	}
 	// Whose question it is, is whose spawn it was. Reading it off the tree
 	// folded a grandchild's question away because a root was live, when the
 	// session that could actually answer it was somebody else entirely.

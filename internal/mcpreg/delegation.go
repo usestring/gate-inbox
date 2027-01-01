@@ -88,9 +88,9 @@ func delegationSteering(style string, withRule bool) string {
 // dialogs. It rides every CLI's steering after the delegation section, kept
 // as its own constant so other rules land beside it rather than inside it.
 // ASCII for the same reason as DelegationSteering.
-const childDialogSteering = `# Your children's dialogs are yours
+const childDialogSteering = `# Your children's dialogs
 
-Answer what your brief or your user's standing decisions settle. When automatic dialog relays are off, read_session's digest.next says your user answers the dialog on the board: do not ask them the same question. Otherwise ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane, and never leave a child waiting unmentioned.
+Answer what your brief or your user's standing decisions settle. When automatic dialog relays are off, read_session's digest.next says your user answers the dialog on the board: do not ask them the same question. Otherwise ask your user the rest with your own question tool, copying each question and its options word for word, then reply with answer_session and relay: true. Permission prompts, trust dialogs and questions headed Approval are always your user's to answer. Never tell your user to answer at the child's pane. While your word-for-word copy is open, the board shows your user only yours and folds the child's away, so relay their answer as soon as it comes.
 `
 
 const codexDialogSteering = "When relaying a child's dialog to your user, call the interactive request_user_input tool and wait for their selection. The async question tool only queues a question. Text in chat and an accepted queue entry do not give you a selection. Copy the header, question and option labels and descriptions from relay_ask. Add an id to each question and omit multiSelect and preview, which Codex does not accept. For a command approval, the question includes the full command. When read_session gives digest.native_approval, give the operator its exact Gate Inbox Quick actions entry and follow up with read_session using approval_ref. The board opens the live native dialog with all its choices."

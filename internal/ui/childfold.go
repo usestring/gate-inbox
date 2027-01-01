@@ -162,6 +162,11 @@ func (m *Model) triageChildClaim(child, parent store.Session, byID map[string]st
 	if child.Status != status.Waiting {
 		return false
 	}
+	// One the parent has put to the operator is answered on the parent's
+	// row, relays or not; see heldask.go.
+	if m.parentHolds(child, m.now()) {
+		return false
+	}
 	// A question the parent is not shown to own is the operator's, and the
 	// parent's row is the one handed over. Relays off makes every child
 	// dialog the operator's regardless.

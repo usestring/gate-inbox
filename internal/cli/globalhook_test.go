@@ -239,7 +239,7 @@ func TestGlobalHooksSteerAnAdoptedSessionOnItsFirstPrompt(t *testing.T) {
 	if !ok || strings.TrimSpace(launchNote) == "" {
 		t.Fatalf("the first prompt's note is not the launch's note and then the steering:\n%s", note)
 	}
-	for _, want := range []string{"Gate Inbox runs this conversation", "# Delegating work: use Gate Inbox sessions", "# Your children's dialogs are yours"} {
+	for _, want := range []string{"Gate Inbox runs this conversation", "# Delegating work: use Gate Inbox sessions", "# Your children's dialogs"} {
 		if !strings.Contains(steering, want) {
 			t.Fatalf("the steering lacks %q:\n%s", want, steering)
 		}

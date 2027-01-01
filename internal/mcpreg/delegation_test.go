@@ -82,7 +82,7 @@ func TestClaudeSteeringIsThePluginSkill(t *testing.T) {
 	if strings.Contains(string(skill), DelegationRule) {
 		t.Errorf("the skill repeats the delegation rule the server's block states:\n%s", skill)
 	}
-	for _, want := range []string{"Your children's dialogs are yours", "answer_session", "Approval are always your user's to answer"} {
+	for _, want := range []string{"Your children's dialogs", "answer_session", "Approval are always your user's to answer"} {
 		if !strings.Contains(string(skill), want) {
 			t.Fatalf("the skill lost the child-dialog rule %q:\n%s", want, skill)
 		}
@@ -189,7 +189,7 @@ func TestServerSteeringWithoutAskCarriesDelegationAlone(t *testing.T) {
 func TestEveryCLISteeringCarriesTheChildDialogRule(t *testing.T) {
 	for style := range builtinDelegation {
 		text := DelegationSteering(style)
-		for _, want := range []string{"Your children's dialogs are yours", "word for word", "answer_session",
+		for _, want := range []string{"Your children's dialogs", "word for word", "answer_session",
 			"relay: true", "Never tell your user to answer at the child's pane"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s steering lacks %q", style, want)

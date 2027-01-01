@@ -235,6 +235,9 @@ type Store struct {
 	selfSnooze atomic.Bool
 	// followUps is set once the follow_ups table is seen; see hasFollowUps.
 	followUps atomic.Bool
+	// exitedAtRest is set once sessions has its exited_at_rest column; see
+	// hasExitedAtRest.
+	exitedAtRest atomic.Bool
 }
 
 // busyTimeout is how long a writer waits for the lock before giving up.
@@ -1116,8 +1119,8 @@ type ArchivableChild struct {
 }
 
 const (
-	// ArchiveReasonReported is an exited child whose report to its parent
-	// was delivered.
+	// ArchiveReasonReported is a child that exited at rest after its report
+	// to its parent was delivered.
 	ArchiveReasonReported = "pane exited and its report was delivered"
 	// ArchiveReasonWindow is an exited child nobody heard from for the
 	// configured window.
@@ -1142,6 +1145,14 @@ const (
 // A dropped report never reached the parent at all, so it is not one; that
 // matters once disabling automatic messages retires a child's rest notice.
 //
+// And a report only counts from a child that was at rest when its pane went
+// (see exitedatrest.go). A pane can go in the middle of a turn -- a reboot,
+// a crash, a lost tmux server -- and a message sent before then may have
+// been an interim update: on 2027-01-01 a reboot filed eight children that
+// had sent one and were still working, and they dropped out of the list
+// that shows what the reboot cut off. Such a child is still filed once the
+// window passes, like any other dead child nobody revived.
+//
 // A hibernated or parked child is left out. Both read dead with their pane
 // gone, which is exactly the exited case, but neither is over. A hibernated
 // one is only paused, and filing it would start the archive's deletion clock
@@ -1162,15 +1173,24 @@ func (s *Store) AutoArchivableChildren(before time.Time) ([]ArchivableChild, err
 		return nil, fmt.Errorf("read parked set: %w", err)
 	}
 	skip := slices.Concat(hibernated, parked)
-	rows, err := s.query(s.read(),
-		`SELECT s.id,
-		        EXISTS (
+	// Without migration 00016 nothing says whether a child was at rest when
+	// its pane went, so no report is known to be final and only the window
+	// files it.
+	reported := `0`
+	if s.hasExitedAtRest() {
+		reported = `s.exited_at_rest = CASE WHEN s.agent_launched_at = 0
+		                                    THEN s.created_at ELSE s.agent_launched_at END
+		        AND EXISTS (
 		          SELECT 1 FROM session_inbox i
-		          WHERE i.session_id = `+spawnerColumnOf("s")+` AND i.sender_id = s.id
+		          WHERE i.session_id = ` + spawnerColumnOf("s") + ` AND i.sender_id = s.id
 		            AND i.delivered_at != 0 AND i.dropped_at = 0
 		            AND i.sent_at >= CASE WHEN s.agent_launched_at = 0
 		                                  THEN s.created_at ELSE s.agent_launched_at END
-		        ) AS reported
+		        )`
+	}
+	rows, err := s.query(s.read(),
+		`SELECT s.id,
+		        `+reported+` AS reported
 		 FROM sessions s
 		 WHERE s.parent_id != '' AND s.archived = 0
 		   AND s.status = 'dead'
@@ -1310,7 +1330,7 @@ func (s *Store) UpdateStatus(id, newStatus string) error {
 
 func (s *Store) updateStatus(id, newStatus string) error {
 	res, err := s.exec(s.db,
-		`UPDATE sessions SET status = ?, last_status_at = ? WHERE id = ?`,
+		`UPDATE sessions SET status = ?1, last_status_at = ?2`+s.exitedAtRestSet("?1")+` WHERE id = ?3`,
 		newStatus, encodeTime(time.Now()), id)
 	if err != nil {
 		return err
@@ -1378,8 +1398,10 @@ func (s *Store) applyDerivedStates(at time.Time, states []DerivedState) error {
 	if len(states) == 0 {
 		return nil
 	}
+	// Read before the transaction: the store shares one connection.
+	restSet := s.exitedAtRestSet("?1")
 	tx, stmts, err := s.beginTx(`UPDATE sessions SET status = ?1,
-		last_status_at = CASE WHEN status = '`+status.Finished+`' AND ?1 = '`+status.Idle+`' THEN last_status_at ELSE ?2 END
+		last_status_at = CASE WHEN status = '`+status.Finished+`' AND ?1 = '`+status.Idle+`' THEN last_status_at ELSE ?2 END`+restSet+`
 		WHERE id = ?3`, `UPDATE sessions SET acked = ? WHERE id = ?`, `UPDATE sessions SET muted = 0, muted_until = 0 WHERE id = ? AND muted_until = ?`)
 	if err != nil {
 		return err
@@ -1796,12 +1818,13 @@ func (s *Store) fileAway(id string) (int, error) {
 // the status alone (UpdateStatus) and their claims wait for an archive.
 func (s *Store) MarkKilled(id string) (released int, err error) {
 	now := time.Now()
+	restSet := s.exitedAtRestSet("?1")
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE sessions SET status = ?, last_status_at = ? WHERE id = ?`,
+	res, err := tx.Exec(`UPDATE sessions SET status = ?1, last_status_at = ?2`+restSet+` WHERE id = ?3`,
 		status.Dead, encodeTime(now), id)
 	if err != nil {
 		return 0, err

@@ -209,7 +209,7 @@ type scheduleFollowUpArgs struct {
 	Note      string `json:"note,omitempty" jsonschema:"what to check and do when it fires; it comes back to you word for word"`
 	In        string `json:"in,omitempty" jsonschema:"when, as a length from now such as 20m, 2h or 1d; give this or at"`
 	At        string `json:"at,omitempty" jsonschema:"when, as 15:04, 2006-01-02 15:04 or RFC3339, local time unless it carries a zone"`
-	Condition string `json:"condition,omitempty" jsonschema:"what to wait for from in or at on: time (the default), run, pr_checks, pr_closed or session"`
+	Condition string `json:"condition,omitempty" jsonschema:"what to wait for, checked from in or at onwards: time (the default), run, pr_checks, pr_closed or session"`
 	Target    string `json:"target,omitempty" jsonschema:"the condition's subject: owner/repo#123 or a PR URL, owner/repo/runs/123 or a run URL, or a session_id"`
 	Deadline  string `json:"deadline,omitempty" jsonschema:"when an unmet condition fires anyway, as a length after in/at or a time; default 24h"`
 	Cancel    bool   `json:"cancel,omitempty" jsonschema:"true cancels your pending follow-up"`
@@ -1639,7 +1639,7 @@ func addMuteSession(server *mcp.Server, sessions sessionCommands) {
 }
 
 const scheduleFollowUpAbout = "Schedule one follow-up for yourself, then end your turn: when only an external wait is left (CI, a PR's checks or merge, another session, a set time), the board hibernates you once you rest and wakes you on this conversation with your note and what happened. " +
-	"A condition (run, pr_checks, pr_closed, session) is checked by the board without tokens from in/at on, and fires when met, when it cannot be checked, or at its deadline; a time fires at that time. " +
+	"A condition (run, pr_checks, pr_closed, session) is checked by the board at no token cost, starting at in or at, and fires when met, when it cannot be checked, or at its deadline; a time fires at that time. " +
 	"Scheduling again replaces the pending one, so a wake that finds nothing to act on reschedules in one call. " +
 	"A wait of a couple of minutes can stay live. Not for waiting on the user, and a note approves nothing."
 

@@ -102,7 +102,7 @@ func (s *Sessions) ScheduleFollowUp(sessionID string, spec followup.Spec) (resul
 	if warning := reviveWarning(runtime, caller); warning != "" {
 		result.Sleep = "this session will not hibernate (" + warning + "); it stays up and the follow-up arrives in its inbox"
 	} else {
-		result.Sleep = fmt.Sprintf("end your turn now: once this session has rested at its prompt for %s the board hibernates it, unless it still has background work running or the user is in it, and the follow-up wakes it on this conversation", fmt.Sprintf("%d seconds", int(followUpRest.Seconds())))
+		result.Sleep = fmt.Sprintf("end your turn now: once this session has rested at its prompt for %d seconds the board hibernates it, unless it still has background work running or the user is in it, and the follow-up wakes it on this conversation", int(followUpRest.Seconds()))
 	}
 	return result, nil
 }

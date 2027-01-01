@@ -230,14 +230,23 @@ const (
 	QuotaGraph Action = "quota_graph"
 )
 
+// yieldingKeys are default keys a build added after operators could already
+// have bound them to something else. An override that claims one takes it
+// from its default action instead of losing it (see yieldDefaults).
+var yieldingKeys = map[Context]map[string]bool{
+	ContextList: {"a": true, "y": true, "p": true, ";": true, ":": true, "i": true},
+}
+
 var Catalog = []Binding{
 	// ---- the list ----
 	// Every action key is a chord: ctrl, or ctrl+option where ctrl+<letter>
 	// is taken, and option only for punctuation no terminal sends with ctrl.
 	// A bare letter is a key the operator meant to type somewhere else, and a
 	// chord reads the same here as in a focused session, where the same
-	// action can answer it too. The cursor's j and k stay as the one
-	// exception: moving is not an act, and the arrows sit beside them.
+	// action can answer it too. The cursor's j and k are one exception:
+	// moving is not an act, and the arrows sit beside them. The other is a
+	// few list-only letters beside the chords (a, y, p, ;, :, i and F): the
+	// list takes no typing, so a letter there reaches no agent.
 	// ctrl+c and ctrl+v are never bound: interrupt and paste stay the
 	// terminal's.
 	{ContextList, CursorUp, []string{"up", "k"}, "move the cursor up", true},
@@ -256,7 +265,7 @@ var Catalog = []Binding{
 	{ContextList, NextPane, []string{"ctrl+down", "ctrl+alt+down"}, "next pane in list order, from any screen", false},
 	{ContextList, Rescind, []string{"alt+z"}, "undo the latest submission while its turn is active", false},
 	{ContextList, JumpAttention, []string{"tab"}, "enter the next session waiting on you", false},
-	{ContextList, JumpWaiting, []string{}, "enter the next waiting session", false},
+	{ContextList, JumpWaiting, []string{";"}, "enter the next waiting session", false},
 	{ContextList, JumpFinished, []string{}, "enter the next finished session", false},
 	{ContextList, JumpErrored, []string{}, "enter the next errored or dead session", false},
 	{ContextList, JumpIdle, []string{}, "enter the next idle session", false},
@@ -290,7 +299,7 @@ var Catalog = []Binding{
 	{ContextList, ReviewsTab, []string{"ctrl+]"}, "switch between Sessions and Reviews", false},
 	{ContextList, CombinedViews, []string{"ctrl+alt+]"}, "show Sessions and Reviews together", false},
 	{ContextList, ApprovalsView, []string{"ctrl+alt+y"}, "approvals: every child waiting on an Approval question", false},
-	{ContextList, SwitchAccount, []string{"alt+a"}, "switch its account: restarts it on its own conversation", false},
+	{ContextList, SwitchAccount, []string{"alt+a", "a"}, "switch its account: restarts it on its own conversation", false},
 	{ContextList, Restart, []string{}, "restart it on an empty context", false},
 	{ContextList, RestartWith, []string{}, "restart it with extra flags…", false},
 	{ContextList, Archive, []string{"ctrl+x"}, "kill it and file the row", false},
@@ -325,7 +334,7 @@ var Catalog = []Binding{
 	{ContextList, ShowAllWork, []string{}, "show every pull request and ticket, not the first few", false},
 	{ContextList, StatusFilter, []string{"ctrl+w"}, "filter to what needs attention", false},
 	{ContextList, ToolFilter, []string{"ctrl+y"}, "filter to one CLI, or show all", false},
-	{ContextList, Triage, []string{"ctrl+i", "alt+="}, "triage this group as one queue", false},
+	{ContextList, Triage, []string{"ctrl+i", "alt+=", "i"}, "triage this group as one queue", false},
 	{ContextList, TriageContent, []string{"alt+]"}, "cycle triage: sessions, reviews, or both", false},
 	{ContextList, ToggleConversation, []string{"f3"}, "show full / shortened conversation", false},
 	{ContextList, EmptyGroups, []string{}, "hide / show empty groups", false},
@@ -337,10 +346,10 @@ var Catalog = []Binding{
 	// children while anything is open, and unfolds them once all of it is
 	// shut.
 	{ContextList, FoldAll, []string{"F"}, "fold / unfold everything", false},
-	// No key: the archive is where killed rows wait out their 7-day
-	// retention, visited deliberately rather than toggled past. Quick
-	// actions opens it, and Restore brings a row back out of it.
-	{ContextList, ArchivedView, []string{}, "archived view", false},
+	// The archive is where killed rows wait out their 7-day retention. y
+	// opens it from the list, as does quick actions, and Restore brings a
+	// row back out of it.
+	{ContextList, ArchivedView, []string{"y"}, "archived view", false},
 	{ContextList, Search, []string{"ctrl+f"}, "fuzzy session search", false},
 	// No key: esc closes the search field and keeps the filter; the text
 	// itself is cleared by deleting it (ctrl+u wipes the field). A
@@ -351,7 +360,7 @@ var Catalog = []Binding{
 	// No key: what is installed changes rarely, and quick actions finds it.
 	{ContextList, RefreshCLIs, []string{}, "refresh installed CLIs: look on PATH again for each agent CLI", false},
 	{ContextList, ToggleChrome, []string{}, "hide / show the key hints along the foot", false},
-	{ContextList, ToggleRail, []string{}, "hide / show the list beside the pane", false},
+	{ContextList, ToggleRail, []string{"p"}, "hide / show the list beside the pane", false},
 	{ContextList, FoldRailDetails, []string{"ctrl+alt+s"}, "collapse / expand the details panel under the list", false},
 	{ContextList, FoldRailSystem, []string{"ctrl+alt+c"}, "collapse / expand the system panel under the list", false},
 	{ContextList, FoldRailSessions, []string{"ctrl+alt+k"}, "collapse / expand the sessions queue with both shown", false},
@@ -359,7 +368,7 @@ var Catalog = []Binding{
 	{ContextList, ExpandRecovery, []string{"ctrl+alt+e"}, "expand / shrink the recovery card over the pane", false},
 	{ContextList, QuotaGraph, []string{"ctrl+alt+u"}, "quota graph: pin spend per hour → stop-now → close", false},
 	{ContextList, LegendPeek, []string{"ctrl+/"}, "peek at every available key", false},
-	{ContextList, QuickActions, []string{"ctrl+k"}, "quick actions: find any action by name, run it, see its key", false},
+	{ContextList, QuickActions, []string{"ctrl+k", ":"}, "quick actions: find any action by name, run it, see its key", false},
 	{ContextList, RemoteSessions, []string{}, "browse remote sessions by host", false},
 	{ContextList, Help, []string{"ctrl+h"}, "this key map", true},
 	{ContextList, Quit, []string{"ctrl+q", "ctrl+alt+q"}, "quit (sessions keep running)", true},

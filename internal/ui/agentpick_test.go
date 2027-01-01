@@ -1310,3 +1310,27 @@ func TestTheBoxDrawsAHiddenCLIAsADisabledOption(t *testing.T) {
 		t.Fatalf("the hidden CLI was started: %d sessions", len(rows))
 	}
 }
+
+// Unset, the quick key starts an agent without asking when the build can
+// choose one, and asks when it cannot. A stored choice wins either way.
+func TestNewSessionAgentDefaultsToAutoOnlyWhereABuildCanChoose(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	t.Cleanup(accounts.UseChooser(func() (extension.AccountChooser, error) { return nil, nil }))
+	if got := storedNewSessionAgent(st); got != newSessionAgentAsk {
+		t.Fatalf("with nothing to choose, unset reads %q, want %q", got, newSessionAgentAsk)
+	}
+	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "claude", nil })
+	if got := storedNewSessionAgent(st); got != newSessionAgentAuto {
+		t.Fatalf("with a chooser, unset reads %q, want %q", got, newSessionAgentAuto)
+	}
+	if err := st.SetSetting(newSessionAgentSetting, newSessionAgentAsk); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedNewSessionAgent(st); got != newSessionAgentAsk {
+		t.Fatalf("a stored ask read as %q", got)
+	}
+}

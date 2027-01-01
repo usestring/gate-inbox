@@ -53,7 +53,7 @@ func newWorkTracker(cfg config.Config, st *store.Store) *worktracker.Tracker {
 		LinearAPIKey: os.Getenv("LINEAR_API_KEY"),
 	})
 	if github, ok := gh.(*forge.GitHub); ok {
-		github.PRFeedback = cfg.Work.PRFeedback
+		github.PRFeedback = cfg.Work.FeedsBackPRs()
 	}
 	tracker := worktracker.New(worktracker.NewGit(), gh, linear)
 	tracker.SettleAfter = cfg.Work.SettleAfter.Duration
@@ -69,7 +69,7 @@ func newWorkTracker(cfg config.Config, st *store.Store) *worktracker.Tracker {
 			if err := cifeedback.Observe(st, prs, agentTools); err != nil {
 				logging.Warn("could not queue CI feedback", logging.Err(err))
 			}
-			if cfg.Work.PRFeedback {
+			if cfg.Work.FeedsBackPRs() {
 				if err := nativefeedback.Observe(st, prs, agentTools); err != nil {
 					logging.Warn("could not queue PR feedback", logging.Err(err))
 				}
@@ -80,7 +80,7 @@ func newWorkTracker(cfg config.Config, st *store.Store) *worktracker.Tracker {
 				logging.Warn("could not retire disabled CI feedback", logging.Err(err))
 			}
 		}
-		if !cfg.Work.PRFeedback {
+		if !cfg.Work.FeedsBackPRs() {
 			if err := st.CancelPRFeedback(time.Now()); err != nil {
 				logging.Warn("could not retire disabled PR feedback", logging.Err(err))
 			}

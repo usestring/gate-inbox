@@ -24,8 +24,7 @@ const crossSessionFence = "----CROSS-SESSION-MESSAGE-"
 // than read off the text. Claude Code keeps hook context apart from what was
 // typed, so a message body cannot write this note for itself.
 //
-// A prompt that is only a link also gets LinkNameNote, once per session; see
-// linkNameNote. Any other prompt that is no agent message gets nothing. Every
+// Any other prompt that is no agent message gets nothing. Every
 // fault reading the store says the message could not be verified, never that
 // it was. attested
 // reports that a relay attestation was spent, which AttestNoteHook then hands
@@ -41,9 +40,6 @@ func PromptSubmitHook(configDir, sessionID string, payload []byte, now time.Time
 		return "", false
 	}
 	note, attested := promptNote(configDir, sessionID, event.Prompt, now)
-	if link := linkNameNote(configDir, sessionID, event.Prompt); link != "" {
-		note = strings.TrimSpace(note + "\n\n" + link)
-	}
 	if note == "" {
 		return "", false
 	}

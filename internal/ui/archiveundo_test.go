@@ -10,6 +10,7 @@ import (
 
 	"github.com/usestring/gate-inbox/internal/keymap"
 	"github.com/usestring/gate-inbox/internal/launchpace"
+	"github.com/usestring/gate-inbox/internal/store"
 )
 
 // answerDialog says yes to the dialog on screen, ticking its box first when
@@ -45,9 +46,18 @@ func archived(t testing.TB, m *Model, name string) bool {
 	return false
 }
 
-// The default is unchanged: x still asks, so nobody's board starts behaving
-// differently on an upgrade.
-func TestArchiveAsksByDefault(t *testing.T) {
+// Nothing stored means x does not ask, since the archive can be undone; a
+// stored "always" still brings the dialog back.
+func TestArchiveSkipsTheDialogUnlessAskedTo(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := storedArchiveConfirm(st); got != archiveConfirmNever {
+		t.Fatalf("unset archive_confirm read as %q, want %q", got, archiveConfirmNever)
+	}
+
 	m := buildModel(t)
 	createSession(t, m, "alpha", t.TempDir(), "")
 	m.selectSessionRow(t, "alpha")
@@ -55,7 +65,7 @@ func TestArchiveAsksByDefault(t *testing.T) {
 		m.applyCmd(t, cmd)
 	}
 	if m.mode != modeConfirmDelete {
-		t.Fatalf("x did not raise the dialog; mode is %v", m.mode)
+		t.Fatalf("a stored always did not raise the dialog; mode is %v", m.mode)
 	}
 	if archived(t, m, "alpha") {
 		t.Error("the session was archived before the dialog was answered")

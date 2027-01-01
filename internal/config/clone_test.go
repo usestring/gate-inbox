@@ -180,6 +180,7 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Integrations.Reviews.Tools": true, "Config.Integrations.Reviews.Triggers": true,
 		"Config.MergeGate.Authors": true, "Config.MergeGate.ExcludeRepos": true, "Config.MergeGate.Repos": true,
 		"Config.MergeGate.Owners": true, "Config.Naming.Ask": true,
+		"Config.Work.PRFeedback": true,
 		"Config.OpenCode.Setup": true, "Config.OutboxProbeTargets": true,
 		"Config.PiAutoMode.OwnHosts": true, "Config.PiAutoMode.Warn": true,
 		"Config.PiOperationRules.LinearIssueCreate": true, "Config.PiOperationRules.PullRequestCreate": true,

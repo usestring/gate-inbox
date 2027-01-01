@@ -1,0 +1,245 @@
+package app
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/readyagent"
+)
+
+type warmerPanes struct{ live map[string]bool }
+
+func (p *warmerPanes) CreateReady(id, cwd, command string, env map[string]string, width, height int) error {
+	p.live[id] = true
+	return nil
+}
+func (p *warmerPanes) KillReady(id string) error  { delete(p.live, id); return nil }
+func (p *warmerPanes) ReadyExists(id string) bool { return p.live[id] }
+func (p *warmerPanes) ReadyIDs() ([]string, error) {
+	var ids []string
+	for id := range p.live {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+type warmerRig struct {
+	w       *readyWarmer
+	panes   *warmerPanes
+	dir     string
+	clock   time.Time
+	stored  string
+	memory  readyagent.Memory
+	spare   bool
+	starts  int
+	failing error
+}
+
+func newWarmerRig(t *testing.T) *warmerRig {
+	t.Helper()
+	r := &warmerRig{
+		panes:  &warmerPanes{live: map[string]bool{}},
+		dir:    t.TempDir(),
+		clock:  time.Now(),
+		memory: readyagent.Memory{Percent: 40, OK: true},
+		spare:  true,
+	}
+	cfg := config.Config{Tools: map[string]config.Tool{
+		"codex": {Command: "codex", SessionStore: "codex"},
+	}}
+	r.w = &readyWarmer{
+		cfg:      cfg,
+		manager:  hooks.NewManager(r.dir),
+		panes:    r.panes,
+		choice:   func() string { return r.stored },
+		overlap:  func() bool { return false },
+		settings: func() (map[string]string, error) { return map[string]string{}, nil },
+		paneSize: func() (int, int, error) { return 80, 24, nil },
+		memory:   func() readyagent.Memory { return r.memory },
+		spare:    func() bool { return r.spare },
+		now:      func() time.Time { return r.clock },
+		start: func(manager *hooks.Manager, panes readyagent.Panes, plan readyagent.Plan, width, height int) error {
+			r.starts++
+			if r.failing != nil {
+				return r.failing
+			}
+			if err := panes.CreateReady(plan.Record.ID, plan.Record.Spec.Dir, plan.BaseCommand, nil, width, height); err != nil {
+				return err
+			}
+			return readyagent.Save(manager.ConfigDir(), plan.Record)
+		},
+		cooldown: map[string]time.Time{},
+	}
+	return r
+}
+
+func (r *warmerRig) demand(t *testing.T, spec readyagent.Spec) {
+	t.Helper()
+	if err := readyagent.TouchDemand(r.dir, spec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *warmerRig) ready() (readyagent.Record, bool) {
+	return readyagent.Peek(r.dir, readyagent.ToolCodex)
+}
+
+func codexSpec(dir string) readyagent.Spec {
+	return readyagent.Spec{Kind: readyagent.ToolCodex, Tool: "codex", Dir: dir}
+}
+
+func TestWarmerStartsNothingWithoutARecentLaunch(t *testing.T) {
+	r := newWarmerRig(t)
+	r.w.tick()
+	if r.starts != 0 {
+		t.Fatalf("started %d ready agents with no launch", r.starts)
+	}
+}
+
+func TestWarmerKeepsOneWhileEveryGateHolds(t *testing.T) {
+	r := newWarmerRig(t)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	r.w.tick()
+	if r.starts != 1 || len(r.panes.live) != 1 {
+		t.Fatalf("starts = %d, panes = %d; want one of each", r.starts, len(r.panes.live))
+	}
+	if _, ok := r.ready(); !ok {
+		t.Fatal("no record for the ready agent")
+	}
+}
+
+func TestWarmerGates(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*warmerRig)
+	}{
+		{"stored off", func(r *warmerRig) { r.stored = "off" }},
+		{"config off", func(r *warmerRig) { off := false; r.w.cfg.ReadyAgent.Enabled = &off }},
+		{"memory at the limit", func(r *warmerRig) { r.memory.Percent = 65 }},
+		{"configured limit", func(r *warmerRig) { r.w.cfg.ReadyAgent.MemoryLimit = 30 }},
+		{"memory pressure", func(r *warmerRig) { r.memory.Pressure = true }},
+		{"memory unreadable", func(r *warmerRig) { r.memory.OK = false }},
+		{"cpu busy", func(r *warmerRig) { r.spare = false }},
+		{"high hibernation sensitivity", func(r *warmerRig) { r.w.cfg.HibernateSensitivity = "high"; r.memory.Percent = 56 }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newWarmerRig(t)
+			r.demand(t, codexSpec(t.TempDir()))
+			c.setup(r)
+			r.w.tick()
+			if r.starts != 0 {
+				t.Fatalf("started a ready agent with %s", c.name)
+			}
+		})
+	}
+}
+
+func TestWarmerRetires(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*testing.T, *warmerRig)
+	}{
+		{"turned off", func(_ *testing.T, r *warmerRig) { r.stored = "off" }},
+		{"memory stops being spare", func(_ *testing.T, r *warmerRig) { r.memory.Percent = 90 }},
+		{"memory pressure", func(_ *testing.T, r *warmerRig) { r.memory.Pressure = true }},
+		{"no launch in the window", func(_ *testing.T, r *warmerRig) { r.clock = r.clock.Add(readyagent.DemandWindow + time.Minute) }},
+		{"past its life", func(t *testing.T, r *warmerRig) {
+			r.clock = r.clock.Add(readyagent.TTL + time.Minute)
+			r.spare = false // not replaced, so the retirement shows
+			r.demand(t, mustReady(t, r).Spec)
+		}},
+		{"pane gone", func(t *testing.T, r *warmerRig) { r.spare = false; delete(r.panes.live, mustReady(t, r).ID) }},
+		{"an experiment changed", func(_ *testing.T, r *warmerRig) {
+			r.spare = false
+			r.w.settings = func() (map[string]string, error) {
+				return map[string]string{"experimental_launch_overlap": "on"}, nil
+			}
+		}},
+		{"settings unreadable", func(_ *testing.T, r *warmerRig) {
+			r.spare = false
+			r.w.settings = func() (map[string]string, error) { return nil, errors.New("locked") }
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newWarmerRig(t)
+			r.demand(t, codexSpec(t.TempDir()))
+			r.w.tick()
+			first := mustReady(t, r)
+			c.change(t, r)
+			r.w.tick()
+			if r.panes.live[first.ID] {
+				t.Fatalf("the ready agent outlived %s", c.name)
+			}
+			if rec, ok := r.ready(); ok && rec.ID == first.ID {
+				t.Fatalf("the record outlived %s", c.name)
+			}
+		})
+	}
+}
+
+func TestWarmerReplacesOneForAnotherSpec(t *testing.T) {
+	r := newWarmerRig(t)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	first := mustReady(t, r)
+	next := codexSpec(t.TempDir())
+	r.demand(t, next)
+	r.w.tick()
+	rec := mustReady(t, r)
+	if rec.ID == first.ID || rec.Spec != next || r.panes.live[first.ID] || len(r.panes.live) != 1 {
+		t.Fatalf("after a launch for another directory: record %+v, panes %v", rec, r.panes.live)
+	}
+}
+
+func TestWarmerCoolsDownAfterAFailedStart(t *testing.T) {
+	r := newWarmerRig(t)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.failing = errors.New("no")
+	r.w.tick()
+	r.w.tick()
+	if r.starts != 1 {
+		t.Fatalf("retried a failed start %d times inside the cooldown", r.starts-1)
+	}
+	r.failing = nil
+	r.clock = r.clock.Add(readyCooldown)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	if r.starts != 2 {
+		t.Fatalf("starts after the cooldown = %d, want 2", r.starts)
+	}
+}
+
+func TestWarmerSkipsAToolOfAnotherKind(t *testing.T) {
+	r := newWarmerRig(t)
+	// Demand recorded for a tool the config no longer has as Codex.
+	r.w.cfg.Tools["codex"] = config.Tool{Command: "codex"}
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	if len(r.panes.live) != 0 {
+		t.Fatal("started a ready agent for a tool that is not Codex")
+	}
+}
+
+func TestWarmerEndsStrayPanes(t *testing.T) {
+	r := newWarmerRig(t)
+	r.panes.live["abcdef0123456789"] = true
+	r.w.tick()
+	if len(r.panes.live) != 0 {
+		t.Fatal("a ready pane no record names survived a tick")
+	}
+}
+
+func mustReady(t *testing.T, r *warmerRig) readyagent.Record {
+	t.Helper()
+	rec, ok := r.ready()
+	if !ok {
+		t.Fatal("no ready agent")
+	}
+	return rec
+}

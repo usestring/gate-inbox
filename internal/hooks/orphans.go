@@ -146,3 +146,30 @@ func isSessionID(name string) bool {
 	}
 	return true
 }
+
+// RemoveSession deletes every file this directory keeps for id, now rather
+// than after OrphanGrace. It is for a session that never had a row and
+// never will -- an agent started ahead of demand that nothing claimed
+// (package readyagent) -- whose files no poll is waiting to read.
+func (m *Manager) RemoveSession(id string) error {
+	if id == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(m.dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		if owner, _, found := sessionOf(entry.Name()); found && owner == id {
+			errs = append(errs, removeIfExists(filepath.Join(m.dir, entry.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}

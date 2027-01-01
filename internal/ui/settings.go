@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/usestring/gate-inbox/internal/accounts"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/sessioncmd"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -267,6 +268,7 @@ func (m *Model) openSettings() {
 		jevFinishCheck:       m.jevFinishCheck,
 		autoPlacement:        m.autoPlacement,
 		opencodeStandby:      storedExperiment(m.store, store.OpenCodeStandbySetting),
+		readyAgent:           readyagent.Enabled(m.cfg, m.store.ReadyAgentChoice()),
 		jevCopyOn:            m.jevCopyOn,
 		autoGroupOn:          m.autoGroupOn,
 		launchOverlap:        storedExperiment(m.store, store.LaunchOverlapSetting),

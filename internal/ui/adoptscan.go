@@ -928,6 +928,10 @@ func adoptable(candidate adopt.Candidate, self string, known, onBoard map[string
 	if known[key] {
 		return false, "pane already adopted"
 	}
+	if tmux.ReadyName(candidate.Session) {
+		// An agent started ahead of demand, which no launch has taken yet.
+		return false, "a ready agent nothing has claimed"
+	}
 	if !tmux.Managed(candidate.Session) {
 		return true, ""
 	}

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -10,6 +11,7 @@ import (
 	"github.com/usestring/gate-inbox/extension"
 	"github.com/usestring/gate-inbox/internal/accounts"
 	"github.com/usestring/gate-inbox/internal/config"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -21,6 +23,15 @@ func (m *Model) launchNewSession(sess store.Session, tool config.Tool, baseComma
 // launchNewSessionWith is launchNewSession for a spawn from the new-session
 // form, carrying what the operator chose in the extensions' fields on it.
 func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseCommand string, form map[string]string) error {
+	return m.launchSession(sess, tool, baseCommand, form, nil)
+}
+
+// launchSession is launchNewSessionWith, taking ready's pane for the session
+// when ready is set and the launch would start exactly the agent it is
+// (readyMatches). One that would not is refused with errReadyRefused before
+// anything is filed, and so is a pane that cannot be taken, so the caller
+// ends it and launches cold.
+func (m *Model) launchSession(sess store.Session, tool config.Tool, baseCommand string, form map[string]string, ready *readyagent.Record) error {
 	if sess.CreatedAt.IsZero() {
 		sess.CreatedAt = time.Now()
 	}
@@ -50,9 +61,18 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 			return err
 		}
 	}
-	command, env, err := m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Effort, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
-	if err != nil {
-		return err
+	var command string
+	var env map[string]string
+	if ready != nil {
+		if shell || !m.readyMatches(*ready, sess, tool, baseCommand, contributed) {
+			return errReadyRefused
+		}
+	} else {
+		var err error
+		command, env, err = m.buildLaunch(sess.Tool, tool, baseCommand, sess.Cwd, sess.ID, sess.Model, sess.Effort, sess.Account, sess.Provider, sess.SkipPermissions, contributed)
+		if err != nil {
+			return err
+		}
 	}
 	// A shell is a leaf, so T on a child agent's row nests under it rather
 	// than being refused for depth.
@@ -62,7 +82,12 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 	}
 	launched := false
 	if err := create(sess, func() error {
-		err := m.tmux.Create(sess.ID, sess.Cwd, command, env, m.previewPaneWidth(), m.previewPaneHeight())
+		var err error
+		if ready != nil {
+			err = m.tmux.ClaimReady(sess.ID)
+		} else {
+			err = m.tmux.Create(sess.ID, sess.Cwd, command, env, m.previewPaneWidth(), m.previewPaneHeight())
+		}
 		launched = err == nil
 		if launched {
 			m.markFreshPane(sess.ID)
@@ -73,6 +98,9 @@ func (m *Model) launchNewSessionWith(sess store.Session, tool config.Tool, baseC
 			_ = m.tmux.Kill(sess.ID)
 		}
 		_ = m.hooks.Remove(sess.ID)
+		if ready != nil {
+			return fmt.Errorf("%w: %w", errReadyRefused, err)
+		}
 		return err
 	}
 	if !shell && sess.MigrationID != "" {

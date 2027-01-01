@@ -14,7 +14,9 @@ import (
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/logging"
 	"github.com/usestring/gate-inbox/internal/providers"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/sessionhooks"
 	"github.com/usestring/gate-inbox/internal/store"
 	"github.com/usestring/gate-inbox/internal/tmux"
@@ -62,6 +64,9 @@ type instantSpawnRun struct {
 	// sess is the row as the keypress templated it; do fills in what
 	// the launch decides (provider, model, prompt, conversation id).
 	sess store.Session
+	// ready is the ready agent claimed for this launch, nil when none was.
+	// sess carries its id until do takes its pane or ends it.
+	ready *readyagent.Record
 }
 
 // spawnInstantDoneMsg is an instantSpawnRun landed.
@@ -106,6 +111,17 @@ func (r instantSpawnRun) do() spawnInstantDoneMsg {
 		msg.warning = accounts.OnOwnLogin(msg.warning, account)
 	}
 	tool = r.cfg.Naming.LaunchTool(tool)
+	if r.ready != nil {
+		took, err := r.launchReady(*r.ready, tool, sess, provider, fallbackFrom, model, account, &msg)
+		if err != nil {
+			msg.err = err
+			return msg
+		}
+		if took {
+			return msg
+		}
+		sess.ID = newID()
+	}
 	plan, err := launch.Assemble(r.toolName, tool, r.prompt, "", false, model, account)
 	if err != nil {
 		msg.err = err
@@ -160,6 +176,69 @@ func (r instantSpawnRun) do() spawnInstantDoneMsg {
 	return msg
 }
 
+// launchReady is do taking the ready agent's pane for sess, when the agent
+// is exactly the one this launch would start; readyLaunch on the form's
+// synchronous path is the same steps. It reports whether it took it.
+// Otherwise, or when anything on the way fails, the agent is ended and false
+// comes back with no error, for do to launch cold. An error is one a cold
+// launch would meet too, such as an extension refusing the spawn.
+func (r instantSpawnRun) launchReady(rec readyagent.Record, tool config.Tool, sess store.Session, provider, fallbackFrom, model, account string, msg *spawnInstantDoneMsg) (bool, error) {
+	taken := false
+	defer func() {
+		if !taken {
+			readyagent.Discard(r.hooks, r.driver, rec)
+		}
+		readyagent.Done(rec)
+	}()
+	if provider != "" || !rec.Fresh(time.Now()) || rec.Spec.Tool != r.toolName {
+		return false, nil
+	}
+	tool = readyagent.Prepared(tool)
+	plan, err := launch.AssembleAs(r.toolName, tool, r.prompt, "", false, model, account, rec.AgentSessionID)
+	if err != nil {
+		return false, nil
+	}
+	sess.ID = rec.ID
+	sess.AgentSessionID = plan.AgentSessionID
+	sess.PendingInputs = plan.PendingInputs
+	sess.LaunchPrompt = plan.LaunchPrompt
+	sess.Model = plan.Model
+	sess.Account = plan.Account
+	sess.Provider, sess.FallbackFrom = provider, fallbackFrom
+	sessionHooks, err := sessionhooks.CheckSpawn(sess, extension.SpawnByOperator)
+	if err != nil {
+		return false, err
+	}
+	contributed, err := sessionhooks.Env(sessionHooks, sess, extension.LaunchSpawn, "", nil)
+	if err != nil {
+		return false, err
+	}
+	if !readyMatch(r.cfg, r.hooks, r.st, r.driver, rec, sess, tool, plan.Command, contributed) {
+		logging.Info("ready agent not taken; launching cold", "session", rec.ID, "reason", errReadyRefused.Error())
+		return false, nil
+	}
+	launched := false
+	if err := r.st.LaunchSession(sess, func() error {
+		err := r.driver.ClaimReady(sess.ID)
+		launched = err == nil
+		return err
+	}); err != nil {
+		if launched {
+			_ = r.driver.Kill(sess.ID)
+		}
+		_ = r.hooks.Remove(sess.ID)
+		logging.Info("ready agent not taken; launching cold", "session", rec.ID, logging.Err(err))
+		return false, nil
+	}
+	taken = true
+	msg.run.tool = tool
+	msg.sess = sess
+	sessionhooks.Spawned(sessionHooks, sess, extension.SpawnByOperator)
+	accounts.RecordLaunch(sess.ID, sess.Tool, sess.Account)
+	msg.labelErr = r.driver.SetLabel(sess.ID, sessionLabel(sess.Group, sess.Name))
+	return true, nil
+}
+
 // finishInstantSpawn lands a finished instant launch on the loop: the
 // row joins the model, the holding box comes down (or stays, when
 // text typed during the start is still waiting to be pushed), and
@@ -190,6 +269,7 @@ func (m *Model) finishInstantSpawn(msg spawnInstantDoneMsg) (tea.Model, tea.Cmd)
 	m.sessions = append(m.sessions, sess)
 	m.rebuildRows()
 	m.rememberTool(msg.run.toolName)
+	m.touchReadyDemand(msg.run.tool, sess)
 	if isPiTool(msg.run.toolName, msg.run.tool) {
 		m.rememberPiProvider(msg.run.provider)
 	}

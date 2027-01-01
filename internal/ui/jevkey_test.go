@@ -156,7 +156,7 @@ func TestJevCardToggleSharesTheExperiment(t *testing.T) {
 func TestEveryExperimentTogglesAndPersists(t *testing.T) {
 	m := buildModel(t)
 	for i, feature := range experiments {
-		onByDefault := feature.setting == waitForRepliesSetting
+		onByDefault := feature.setting == waitForRepliesSetting || feature.setting == readyAgentSetting
 		if got := storedExperiment(m.store, feature.setting); got != onByDefault {
 			t.Fatalf("%s default = %v, want %v", feature.name, got, onByDefault)
 		}

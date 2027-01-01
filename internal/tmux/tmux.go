@@ -539,7 +539,19 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 		return err
 	}
 	d.forgetPin(id)
-	name := sessionName(id)
+	if err := d.create(id, sessionName(id), cwd, command, env, width, height); err != nil {
+		return err
+	}
+	if err := d.installSessionUX(id); err != nil {
+		_ = d.Kill(id)
+		return err
+	}
+	return nil
+}
+
+// create opens the pane Create and CreateReady both open, under name, with
+// the launch script written where RunsLaunchScript looks for id's.
+func (d *Driver) create(id, name, cwd, command string, env map[string]string, width, height int) error {
 	var args []string
 	// Ahead of the push lock: the first session opened under a shell starts it
 	// once to see what it can do, and a theme write must not queue behind that.
@@ -613,10 +625,6 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 			os.Remove(scriptPath)
 		}
 		return runErr
-	}
-	if err := d.installSessionUX(id); err != nil {
-		_ = d.Kill(id)
-		return err
 	}
 	return nil
 }

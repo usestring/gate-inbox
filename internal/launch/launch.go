@@ -415,6 +415,14 @@ func AccountForSwitch(tool config.Tool, adopted bool, account string) (string, e
 // line as well. Empty for every session launched where it was asked to be,
 // which is almost all of them.
 func Assemble(toolName string, tool config.Tool, rawPrompt, workdir string, autoNamed bool, model, account string) (Plan, error) {
+	return AssembleAs(toolName, tool, rawPrompt, workdir, autoNamed, model, account, "")
+}
+
+// AssembleAs is Assemble naming the conversation agentSessionID rather than a
+// new one, for a tool with a session id flag: a launch taking an agent started
+// ahead of it (package readyagent) goes on under the id that agent began with.
+// "" mints one, as Assemble does.
+func AssembleAs(toolName string, tool config.Tool, rawPrompt, workdir string, autoNamed bool, model, account, agentSessionID string) (Plan, error) {
 	account, err := WithAccount(tool, account)
 	if err != nil {
 		return Plan{}, err
@@ -446,7 +454,10 @@ func Assemble(toolName string, tool config.Tool, rawPrompt, workdir string, auto
 		plan.PendingInputs = append(plan.PendingInputs, ManagerBand+note)
 	}
 	if tool.SessionIDFlag != "" {
-		plan.AgentSessionID = uuid.NewString()
+		plan.AgentSessionID = agentSessionID
+		if plan.AgentSessionID == "" {
+			plan.AgentSessionID = uuid.NewString()
+		}
 		plan.Command += " " + tool.SessionIDFlag + " " + plan.AgentSessionID
 	}
 	command, err := WithModel(toolName, tool, plan.Command, model)

@@ -310,6 +310,8 @@ func runBoard(version, commit string, registry *extension.Registry, secondary bo
 		return err
 	}
 	if !secondary {
+		stopReady := startReadyAgents(dir, cfg, st, driver)
+		defer stopReady()
 		// Presence is the operator's, not one board's: a second board would
 		// record every stretch twice.
 		recorder := presence.Start(st)

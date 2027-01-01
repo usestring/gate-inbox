@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -62,6 +63,8 @@ var experiments = []experiment{
 		func(s *settingsState) *bool { return &s.autoPlacement }},
 	{store.OpenCodeStandbySetting, "OpenCode standby server", "Keep one OpenCode server warmed for the next session on the default provider, when the machine has spare CPU and such a session was launched in the last 3 hours.\nThat server carries the provider's key for every session it starts, and spends a session's worth of memory while it waits.\nOff, or after 3 quiet hours, each such session cold-starts its own server before its TUI opens.",
 		func(s *settingsState) *bool { return &s.opencodeStandby }},
+	{store.ReadyAgentSetting, "Ready agent", "Keep one Claude Code and one Codex agent started for the next New Session launch of a CLI used in the last 3 hours, while memory use is under [ready_agent] memory_limit and the CPU is spare.\nA launch takes it only when everything it would start with matches; otherwise it cold-starts.\nEach waiting agent holds about 300 MB.",
+		func(s *settingsState) *bool { return &s.readyAgent }},
 }
 
 func storedExperiment(st *store.Store, setting string) bool {
@@ -69,7 +72,7 @@ func storedExperiment(st *store.Store, setting string) bool {
 		return !st.LaunchOverlapSince().IsZero()
 	}
 	value, err := st.Setting(setting)
-	if setting == waitForRepliesSetting {
+	if setting == waitForRepliesSetting || setting == store.ReadyAgentSetting {
 		return value != "off"
 	}
 	return err == nil && value == "on"
@@ -97,6 +100,10 @@ func (m *Model) persistExperiments() {
 		value := "off"
 		if *feature.flag(&m.settings) {
 			value = "on"
+		}
+		if feature.setting == store.ReadyAgentSetting && *feature.flag(&m.settings) == readyagent.Enabled(m.cfg, m.store.ReadyAgentChoice()) {
+			// Unchanged: saving the card leaves [ready_agent] enabled in charge.
+			continue
 		}
 		if err := m.queueSetting(feature.setting, value); err != nil {
 			m.errBar.text = err.Error()

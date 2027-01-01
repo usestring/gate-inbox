@@ -97,6 +97,16 @@ func Sample(diskPath string) Snapshot {
 	return snap
 }
 
+// SampleMemory is Sample's memory reading alone, for a caller that gates on
+// memory use and has no use for the rest of the snapshot.
+func SampleMemory() Snapshot {
+	var snap Snapshot
+	sampleMemory(&snap)
+	startHostSampler()
+	overlayHost(&snap)
+	return snap
+}
+
 // sampleSwap reads swap usage and sets SwapPercent as used/ceiling, where
 // the ceiling is the most swap the host can reach. On Linux that is the fixed
 // swap size. On macOS the current allocation is the wrong denominator: the

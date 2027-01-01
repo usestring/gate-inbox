@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/usestring/gate-inbox/internal/launch"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/status"
 	"github.com/usestring/gate-inbox/internal/store"
 )
@@ -82,6 +83,13 @@ func (m *Model) spawnInstantWithPromptGen(toolName, group, model, provider, acco
 	tool := m.cfg.Tools[toolName]
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	gen = m.beginPlacingStart(gen, toolName)
+	id := newID()
+	var ready *readyagent.Record
+	if rec, ok := m.claimReadyAgent(tool); ok {
+		// Claimed here, on the loop, so the row is templated under the id the
+		// agent started with; the launch takes its pane or ends it.
+		id, ready = rec.ID, &rec
+	}
 	run := instantSpawnRun{
 		cfg:      m.cfg,
 		st:       m.store,
@@ -99,8 +107,9 @@ func (m *Model) spawnInstantWithPromptGen(toolName, group, model, provider, acco
 		height:   m.previewPaneHeight(),
 		gen:      gen,
 		doneNote: doneNote,
+		ready:    ready,
 		sess: store.Session{
-			ID:         newID(),
+			ID:         id,
 			Name:       name,
 			Tool:       toolName,
 			Cwd:        dir,

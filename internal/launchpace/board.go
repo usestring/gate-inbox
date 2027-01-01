@@ -19,3 +19,9 @@ func FromConfig(dir string, r config.Relaunch, settled Settled, memoryGuard bool
 	}
 	return p
 }
+
+// MemoryPressure reports whether the kernel says memory is under pressure:
+// macOS's warning or critical level, never on other systems.
+func MemoryPressure() bool {
+	return hostMemoryPressure()
+}

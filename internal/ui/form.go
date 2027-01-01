@@ -1332,6 +1332,12 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 	tool := m.cfg.Tools[toolName]
 	tool = launch.WithLaunchOverlap(tool, storedExperiment(m.store, store.LaunchOverlapSetting))
 	id := newID()
+	ready, haveReady := m.claimReadyAgent(tool)
+	if haveReady {
+		// The board id and conversation id the agent started under, so the
+		// choosers below and every hook it has run all name the one session.
+		id = ready.ID
+	}
 	warning, providerNote := "", ""
 	requested := provider
 	provider, model, fallbackFrom, err := providers.ForLaunch(m.cfg, toolName, tool, provider, model, named,
@@ -1348,38 +1354,61 @@ func (m *Model) spawnSessionWith(toolName, model, effort, name, dir, group, prom
 		warning = accounts.OnOwnLogin(warning, account)
 	}
 	tool = m.cfg.Naming.LaunchTool(tool)
-	plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
-	if err != nil {
-		return "", err
-	}
 	if autoNamed && !m.cfg.Naming.Asks() {
 		nameSource = store.SourceDerived
 	}
-	if err := m.launchNewSessionWith(store.Session{
-		ID:         id,
-		Name:       name,
-		Tool:       toolName,
-		Cwd:        dir,
-		Group:      group,
-		NameSource: nameSource,
-		Model:      plan.Model,
-		// Kept on the row, which every launch reads it from, so the session
-		// comes back at it after a revive or a wake (launch.WithEffort).
-		Effort:                  effort,
-		Account:                 plan.Account,
-		Provider:                provider,
-		FallbackFrom:            fallbackFrom,
-		SkipPermissions:         perms.self,
-		ChildrenSkipPermissions: perms.children,
-		// Starting until the agent first draws to its pane, so the row shows
-		// a launch state immediately; the poller flips it to the real status.
-		Status:         status.Starting,
-		AgentSessionID: plan.AgentSessionID,
-		PendingInputs:  plan.PendingInputs,
-		LaunchPrompt:   plan.LaunchPrompt,
-	}, tool, plan.Command, form); err != nil {
-		return "", err
+	row := func(plan launch.Plan) store.Session {
+		return store.Session{
+			ID:         id,
+			Name:       name,
+			Tool:       toolName,
+			Cwd:        dir,
+			Group:      group,
+			NameSource: nameSource,
+			Model:      plan.Model,
+			// Kept on the row, which every launch reads it from, so the session
+			// comes back at it after a revive or a wake (launch.WithEffort).
+			Effort:                  effort,
+			Account:                 plan.Account,
+			Provider:                provider,
+			FallbackFrom:            fallbackFrom,
+			SkipPermissions:         perms.self,
+			ChildrenSkipPermissions: perms.children,
+			// Starting until the agent first draws to its pane, so the row shows
+			// a launch state immediately; the poller flips it to the real status.
+			Status:         status.Starting,
+			AgentSessionID: plan.AgentSessionID,
+			PendingInputs:  plan.PendingInputs,
+			LaunchPrompt:   plan.LaunchPrompt,
+		}
 	}
+	var sess store.Session
+	took := false
+	if haveReady {
+		took, err = m.launchReady(ready, tool, readyLaunch{
+			toolName: toolName, model: model, account: account, provider: provider,
+			prompt: prompt, autoNamed: autoNamed, form: form, row: row,
+		})
+		if err != nil {
+			return "", err
+		}
+		if took {
+			sess, _ = m.sessionByID(id)
+		} else {
+			id = newID()
+		}
+	}
+	if !took {
+		plan, err := launch.Assemble(toolName, tool, prompt, "", autoNamed, model, account)
+		if err != nil {
+			return "", err
+		}
+		sess = row(plan)
+		if err := m.launchNewSessionWith(sess, tool, plan.Command, form); err != nil {
+			return "", err
+		}
+	}
+	m.touchReadyDemand(tool, sess)
 	// The CLI is remembered once the launch has actually happened, so a
 	// spawn that failed does not move the box the next one opens on.
 	m.rememberTool(toolName)

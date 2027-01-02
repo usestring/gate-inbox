@@ -455,8 +455,31 @@ func (m *Model) saveAndCloseSettings() (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.startActivityTick())
 }
 
+// touch records that this visit changed key's row.
+func (s *settingsState) touch(key string) {
+	if s.touched == nil {
+		s.touched = map[string]bool{}
+	}
+	s.touched[key] = true
+}
+
+// keepUnset reports whether saving must leave key unstored: it has no stored
+// value and this visit did not change its row. Writing the default shown
+// there would turn it into a choice the operator never made, which would
+// also skip the notice that default is owed. An unreadable row is written as
+// before.
+func (m *Model) keepUnset(key string) bool {
+	if m.settings.touched[key] || m.store == nil {
+		return false
+	}
+	value, err := m.store.Setting(key)
+	return err == nil && value == ""
+}
+
 func (m *Model) persistSettings() tea.Cmd {
-	if m.settings.hibernateSensitivity != m.hibernateSensitivity() {
+	// A row showing something other than the board's value was changed;
+	// one stepped back to it was too, and is stored as chosen.
+	if m.settings.touched[hibernateSensitivitySetting] || m.settings.hibernateSensitivity != m.hibernateSensitivity() {
 		if err := m.queueSetting(hibernateSensitivitySetting, m.settings.hibernateSensitivity); err != nil {
 			m.errBar.text = err.Error()
 		} else {
@@ -550,8 +573,10 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.queueSetting(leaveSetting, normalizeLeaveMode(m.settings.leaveMode)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.queueSetting(newSessionAgentSetting, normalizeNewSessionAgent(m.settings.newSessionAgent)); err != nil {
-		m.errBar.text = err.Error()
+	if !m.keepUnset(newSessionAgentSetting) {
+		if err := m.queueSetting(newSessionAgentSetting, normalizeNewSessionAgent(m.settings.newSessionAgent)); err != nil {
+			m.errBar.text = err.Error()
+		}
 	}
 	autoProceed := "off"
 	if m.settings.autoProceed {
@@ -625,8 +650,10 @@ func (m *Model) persistSettings() tea.Cmd {
 	if err := m.queueSetting(reopenSessionsSetting, normalizeReopenSessions(m.settings.reopenSessions)); err != nil {
 		m.errBar.text = err.Error()
 	}
-	if err := m.queueSetting(outsidePanesSetting, normalizeOutsidePanes(m.settings.outsidePanes)); err != nil {
-		m.errBar.text = err.Error()
+	if !m.keepUnset(outsidePanesSetting) {
+		if err := m.queueSetting(outsidePanesSetting, normalizeOutsidePanes(m.settings.outsidePanes)); err != nil {
+			m.errBar.text = err.Error()
+		}
 	}
 	if m.hooks != nil && m.settings.claudeSetup != m.claudeSetupSwitch() {
 		if err := m.hooks.SetGlobalDisabled(!m.settings.claudeSetup); err != nil {
@@ -813,6 +840,7 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		modes := []string{"low", "balanced", "high", "off"}
 		index := slices.Index(modes, sessioncmd.NormalizeHibernateSensitivity(m.settings.hibernateSensitivity))
 		m.settings.hibernateSensitivity = modes[(index+step+len(modes))%len(modes)]
+		m.settings.touch(hibernateSensitivitySetting)
 	case settingsFieldTool:
 		count := len(m.settings.toolNames)
 		if count == 0 {
@@ -943,6 +971,7 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 			}
 		}
 		m.settings.newSessionAgent = modes[(index+step+len(modes))%len(modes)]
+		m.settings.touch(newSessionAgentSetting)
 	case settingsFieldLeave:
 		index := 0
 		for i, mode := range leaveModes {
@@ -977,6 +1006,7 @@ func (m *Model) cycleSetting(step int) tea.Cmd {
 		m.settings.reopenSessions = cycleMode(reopenSessionsModes, normalizeReopenSessions(m.settings.reopenSessions), step)
 	case settingsFieldOutsidePanes:
 		m.settings.outsidePanes = cycleMode(outsidePanesModes, normalizeOutsidePanes(m.settings.outsidePanes), step)
+		m.settings.touch(outsidePanesSetting)
 	case settingsFieldClaudeSetup:
 		// config.toml's false outranks the switch, so stepping it would
 		// show a choice the board does not follow.

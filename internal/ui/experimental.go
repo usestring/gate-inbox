@@ -94,6 +94,9 @@ func (m *Model) persistExperiments() {
 			}
 			continue
 		}
+		if m.keepUnset(feature.setting) {
+			continue
+		}
 		value := "off"
 		if *feature.flag(&m.settings) {
 			value = "on"
@@ -118,8 +121,10 @@ func (m *Model) handleExperimentalKey(msg tea.KeyMsg) {
 	case "down", "j":
 		m.settings.experimentalCursor = (m.settings.experimentalCursor + 1) % count
 	case "left", "right", "h", "l", "space", "enter":
-		flag := experiments[m.settings.experimentalCursor].flag(&m.settings)
+		feature := experiments[m.settings.experimentalCursor]
+		flag := feature.flag(&m.settings)
 		*flag = !*flag
+		m.settings.touch(feature.setting)
 	case "esc":
 		m.settings.experimentalPicker = false
 	}

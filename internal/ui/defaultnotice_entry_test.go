@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +183,109 @@ func TestTheHibernateNoticeShowsWhenAPassHibernates(t *testing.T) {
 	set.update(hibernateSettledMsg{swept: true, hibernated: 2})
 	if strings.Contains(set.errBar.text, hibernateNoticeWords) {
 		t.Fatalf("status with the sensitivity set = %q, want no notice", set.errBar.text)
+	}
+}
+
+// noticeRows is every stored row a one-time notice reads to tell a default
+// from a choice.
+var noticeRows = []string{store.FinishCheckSetting, jevCopySetting, reviewQueueSetting,
+	outsidePanesSetting, newSessionAgentSetting, hibernateSensitivitySetting}
+
+// visitSettings opens Settings, runs change inside it, and closes it with
+// esc the way the operator does, which saves.
+func visitSettings(t *testing.T, m *Model, change func()) {
+	t.Helper()
+	m.openSettings()
+	if m.mode != modeSettings {
+		t.Fatalf("settings did not open (mode %v, message %q)", m.mode, m.errBar.text)
+	}
+	if change != nil {
+		change()
+	}
+	m.handleSettingsKey(key("esc"))
+	if m.mode == modeSettings {
+		t.Fatal("esc did not close settings")
+	}
+}
+
+// toggleExperiment flips one experiment in the Experimental picker by key.
+func toggleExperiment(t *testing.T, m *Model, setting string) {
+	t.Helper()
+	m.settings.field = settingsFieldExperimental
+	m.handleSettingsKey(key("enter"))
+	m.settings.experimentalCursor = slices.IndexFunc(experiments, func(feature experiment) bool { return feature.setting == setting })
+	if m.settings.experimentalCursor < 0 {
+		t.Fatalf("experiment %s is missing", setting)
+	}
+	m.handleSettingsKey(key("right"))
+	m.handleSettingsKey(key("esc"))
+}
+
+// Opening and closing Settings without touching anything stores none of the
+// defaults the notices depend on, so the finish check still waits for its
+// notice.
+func TestClosingSettingsUntouchedKeepsTheDefaultsUnset(t *testing.T) {
+	m := buildModel(t)
+	visitSettings(t, m, nil)
+	for _, key := range noticeRows {
+		if value, err := m.store.Setting(key); err != nil || value != "" {
+			t.Errorf("%s = %q after an untouched visit (err %v), want unset", key, value, err)
+		}
+	}
+	check, calls := finishCheckTurn(t, m.store)
+	check.refreshFinishCheckWaits()
+	if runFinishCheck(check) || *calls != 0 {
+		t.Fatalf("the finish check sent before its notice after a Settings visit (calls %d)", *calls)
+	}
+}
+
+// A row changed in the visit is stored, even one turned off and back on;
+// the rows left alone stay unset.
+func TestClosingSettingsStoresOnlyTheRowsChanged(t *testing.T) {
+	m := buildModel(t)
+	visitSettings(t, m, func() {
+		toggleExperiment(t, m, jevCopySetting)
+		toggleExperiment(t, m, jevCopySetting)
+		m.settings.field = settingsFieldNewSessionAgent
+		m.cycleSetting(1)
+		m.cycleSetting(-1)
+	})
+	for key, want := range map[string]string{
+		jevCopySetting:              "on",
+		newSessionAgentSetting:      normalizeNewSessionAgent(m.settings.newSessionAgent),
+		store.FinishCheckSetting:    "",
+		reviewQueueSetting:          "",
+		outsidePanesSetting:         "",
+		hibernateSensitivitySetting: "",
+	} {
+		if value, err := m.store.Setting(key); err != nil || value != want {
+			t.Errorf("%s = %q (err %v), want %q", key, value, err, want)
+		}
+	}
+}
+
+// Values the operator stored earlier survive a visit that doesn't touch them.
+func TestClosingSettingsKeepsStoredValues(t *testing.T) {
+	m := buildModel(t)
+	stored := map[string]string{
+		store.FinishCheckSetting:    "off",
+		jevCopySetting:              "on",
+		outsidePanesSetting:         paneIgnore,
+		newSessionAgentSetting:      "ask",
+		hibernateSensitivitySetting: "low",
+	}
+	for key, value := range stored {
+		if err := m.store.SetSetting(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The board reads the finish check switch at start; these were stored
+	// after this one started.
+	m.jevFinishCheck = false
+	visitSettings(t, m, nil)
+	for key, want := range stored {
+		if value, err := m.store.Setting(key); err != nil || value != want {
+			t.Errorf("%s = %q (err %v), want %q", key, value, err, want)
+		}
 	}
 }

@@ -1359,6 +1359,10 @@ type quickState struct {
 }
 
 type settingsState struct {
+	// touched is the stored keys this visit changed. An unset row left
+	// alone stays unset on save, so a default keeps following the board's
+	// default and keeps its one-time notice (defaultnotice.go).
+	touched              map[string]bool
 	search               textinput.Model
 	hibernateSensitivity string
 	toolNames            []string

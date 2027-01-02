@@ -192,38 +192,17 @@ func TestAFinishCheckTurnedOnRunsWithoutANotice(t *testing.T) {
 	}
 }
 
-// Smart copy on by default shows the notice on the first press and sends
-// nothing; the next press, which reads the notice, copies. One turned on copies on the first press.
-func TestAnUnsetSmartCopyShowsItsNoticeBeforeItSends(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		stored string
-		first  int
-	}{
-		{name: "unset", first: 0},
-		{name: "turned on", stored: "on", first: 1},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			m, sess, calls := copyTurn(t, "Run `make test`.", 0.9)
-			m.store = noticeStore(t)
-			if tt.stored != "" {
-				if err := m.store.SetSetting(jevCopySetting, tt.stored); err != nil {
-					t.Fatal(err)
-				}
-			}
-			stubClipboard(t, nil)
-			pressCopy(t, m, sess)
-			if *calls != tt.first {
-				t.Fatalf("first press: %d classifier calls, want %d", *calls, tt.first)
-			}
-			if noticed := strings.Contains(m.errBar.text, classifierNoticeWords); noticed != (tt.stored == "") {
-				t.Fatalf("first press status = %q", m.errBar.text)
-			}
-			readNotice(m)
-			pressCopy(t, m, sess)
-			if *calls != 1 {
-				t.Fatalf("second press: %d classifier calls, want 1", *calls)
-			}
-		})
+// Pressing the smart copy key is the operator's choice, so an unset switch
+// copies on the first press and raises no notice.
+func TestAnUnsetSmartCopyCopiesOnTheFirstPressWithoutANotice(t *testing.T) {
+	m, sess, calls := copyTurn(t, "Run `make test`.", 0.9)
+	m.store = noticeStore(t)
+	stubClipboard(t, nil)
+	pressCopy(t, m, sess)
+	if *calls != 1 {
+		t.Fatalf("first press: %d classifier calls, want 1", *calls)
+	}
+	if strings.Contains(m.errBar.text, classifierNoticeWords) || m.noticeSeen(noticeClassifier) {
+		t.Fatalf("status = %q, want no notice", m.errBar.text)
 	}
 }

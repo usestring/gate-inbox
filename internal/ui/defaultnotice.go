@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/usestring/gate-inbox/internal/forge"
 	"github.com/usestring/gate-inbox/internal/keymap"
+	"github.com/usestring/gate-inbox/internal/readyagent"
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
@@ -34,6 +35,7 @@ const (
 	noticePRFeedback   = "pr_feedback"
 	noticeAgentAuto    = "new_session_agent"
 	noticeHibernate    = "hibernate"
+	noticeReadyAgent   = "ready_agent"
 )
 
 // noticeSeen reports whether notice has been shown on this board. The set is
@@ -269,4 +271,23 @@ func (m *Model) noteAutoLanding(run instantSpawnRun) {
 	}
 	m.autoNoticeGen = 0
 	m.noteAutoAgent(run.toolName)
+}
+
+// noteReadyAgent raises the ready agent notice once the warmer, which runs
+// beside the model, has left one waiting for an operator who never set
+// ready_agent in Settings or config.toml. The record file is the only sign
+// of it here, and is read only while the notice is due.
+func (m *Model) noteReadyAgent() {
+	set := m.settingSet(store.ReadyAgentSetting) || m.cfg.ReadyAgent.Enabled != nil
+	if m.hooks == nil || !m.noticeDue(noticeReadyAgent, set) {
+		return
+	}
+	for _, kind := range []string{readyagent.ToolClaude, readyagent.ToolCodex} {
+		if _, ok := readyagent.Peek(m.hooks.ConfigDir(), kind); ok {
+			m.showNotice(noticeReadyAgent, fmt.Sprintf(
+				"One Claude Code and one Codex agent are kept started while memory is spare, so New Session opens at once; each holds about 300 MB · %s → Experimental features → Ready agent turns it off",
+				m.settingsKey()))
+			return
+		}
+	}
 }

@@ -45,6 +45,36 @@ type projectEntry struct {
 	EnabledMCPJSONServers      []string `json:"enabledMcpjsonServers"`
 	DisabledMCPJSONServers     []string `json:"disabledMcpjsonServers"`
 	EnableAllProjectMCPServers bool     `json:"enableAllProjectMcpServers"`
+	AllowedTools               []string `json:"allowedTools"`
+}
+
+// Paths are the folder Claude Code reads the user's settings from and its
+// state file, under home unless CLAUDE_CONFIG_DIR, read through lookup,
+// moves them.
+func Paths(home string, lookup func(string) (string, bool)) (claudeHome, statePath string) {
+	if moved, ok := lookup("CLAUDE_CONFIG_DIR"); ok && strings.TrimSpace(moved) != "" {
+		return moved, filepath.Join(moved, ".claude.json")
+	}
+	return filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+}
+
+// State is the part of Claude Code's state file that decides which MCP
+// servers a session in dir starts, as JSON: the user's servers, the
+// project's entry and whether the folder is trusted. Claude Code rewrites
+// the rest of the file on every start, so it is left out.
+func State(home, dir string, lookup func(string) (string, bool)) (string, error) {
+	_, statePath := Paths(home, lookup)
+	var user claudeJSON
+	if err := readJSON(statePath, &user); err != nil {
+		return "", err
+	}
+	dir = filepath.Clean(dir)
+	state, err := json.Marshal(struct {
+		User    Servers
+		Project projectEntry
+		Trusted bool
+	}{user.MCPServers, user.Projects[ProjectKey(dir)], claudetrust.Folder(statePath, dir)})
+	return string(state), err
 }
 
 // Read returns the servers a Claude Code session in dir would connect to,
@@ -53,10 +83,7 @@ type projectEntry struct {
 // expands them. A missing file is no servers, not an error. CLAUDE_CONFIG_DIR,
 // read through lookup, moves the user's files as it does for Claude Code.
 func Read(home, dir string, skip []string, lookup func(string) (string, bool)) (Servers, error) {
-	claudeHome, statePath := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	if moved, ok := lookup("CLAUDE_CONFIG_DIR"); ok && strings.TrimSpace(moved) != "" {
-		claudeHome, statePath = moved, filepath.Join(moved, ".claude.json")
-	}
+	claudeHome, statePath := Paths(home, lookup)
 	var user claudeJSON
 	if err := readJSON(statePath, &user); err != nil {
 		return nil, err

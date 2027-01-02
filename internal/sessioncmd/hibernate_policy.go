@@ -54,6 +54,18 @@ func HibernateWarmAllowed(sensitivity string, memory sysstat.Snapshot) bool {
 // sensitivity's pressure threshold the session-count budget starts to apply.
 const hibernateApproachBand = 10
 
+// HibernateTrimStart is the memory use, in percent, from which the sweep
+// for sensitivity may start stopping resting sessions to fit its budget. A
+// board that never hibernates ("off") trims at no level; it answers low's,
+// the most tolerant sweep's, so what keys off it stays clear of pressure.
+func HibernateTrimStart(sensitivity string) float64 {
+	if sensitivity == "off" {
+		sensitivity = "low"
+	}
+	_, pressureAt := hibernateMemoryPolicy(NormalizeHibernateSensitivity(sensitivity))
+	return pressureAt - hibernateApproachBand
+}
+
 func hibernateBudget(sensitivity string, memory sysstat.Snapshot, active int) int {
 	if sensitivity == "off" || !memory.MemOK || memory.MemTotal == 0 {
 		return active

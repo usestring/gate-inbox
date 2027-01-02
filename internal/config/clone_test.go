@@ -186,7 +186,7 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.PiOperationRules.PushRepositories": true, "Config.Providers": true,
 		"Config.Providers[].Headers": true, "Config.Providers[].ModelInfo": true,
 		"Config.Providers[].ModelInfo[].Images": true, "Config.Providers[].ModelInfo[].Reasoning": true,
-		"Config.Providers[].Models": true, "Config.RemoteLaunch": true,
+		"Config.Providers[].Models": true, "Config.ReadyAgent.Enabled": true, "Config.RemoteLaunch": true,
 		"Config.Tools": true, "Config.Tools[].ClearInputKeys": true,
 		"Config.Tools[].CompactWindow": true, "Config.Tools[].DismissKeys": true,
 		"Config.Tools[].ForkDialogKeys": true, "Config.Tools[].HoldEffort": true,

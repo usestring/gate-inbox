@@ -1413,6 +1413,7 @@ type settingsState struct {
 	jevFinishCheck     bool
 	autoPlacement      bool
 	opencodeStandby    bool
+	readyAgent         bool
 	jevCopyOn          bool
 	autoGroupOn        bool
 	launchOverlap      bool
@@ -3003,6 +3004,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.previewCmd(sess, m.previewGen, m.procDue()), m.previewTick())
 
 	case headroomTickMsg:
+		m.noteReadyAgent()
 		return m, tea.Batch(m.headroomCmd(), headroomTick())
 	case headroomMsg:
 		m.headroom, m.routeQuota = msg.quotas, msg.routes

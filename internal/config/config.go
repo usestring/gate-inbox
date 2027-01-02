@@ -896,6 +896,21 @@ type OpenCode struct {
 	Server string `toml:"server"`
 }
 
+// ReadyAgent is [ready_agent]: keeping one Claude Code and one Codex agent
+// started ahead of the next launch from the new-session form, while the
+// machine has memory to spare (package readyagent).
+type ReadyAgent struct {
+	// Enabled turns it on or off. Absent means on. The Settings screen's
+	// choice, once made, wins over this.
+	Enabled *bool `toml:"enabled"`
+	// MemoryLimit is the memory use, in percent, at or above which no ready
+	// agent is kept. 0, the default, is five points under where hibernation
+	// starts trimming at the board's hibernate_sensitivity (65 on balanced);
+	// a value above that is held to it, so a ready agent never costs a real
+	// session its place.
+	MemoryLimit int `toml:"memory_limit"`
+}
+
 // OpenCode server modes, as [opencode] server names them.
 const (
 	OpenCodeServerShared     = "shared"
@@ -1168,6 +1183,7 @@ type Config struct {
 	ClaudeCode           ClaudeCode   `toml:"claude_code"`
 	Codex                Codex        `toml:"codex"`
 	OpenCode             OpenCode     `toml:"opencode"`
+	ReadyAgent           ReadyAgent   `toml:"ready_agent"`
 	Relaunch             Relaunch     `toml:"relaunch"`
 
 	// CloseCommand is a shell command run, detached, in a session's working

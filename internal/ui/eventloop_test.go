@@ -168,6 +168,10 @@ func TestTheChildSweepDoesNotFileOnTheEventLoop(t *testing.T) {
 	if err := m.store.MarkDelivered(id, time.Now()); err != nil {
 		t.Fatalf("MarkDelivered: %v", err)
 	}
+	// At rest when its pane goes, so the report it sent was its last.
+	if err := m.store.UpdateStatus(kid.ID, status.Finished); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
 	if err := m.tmux.Kill(kid.ID); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}

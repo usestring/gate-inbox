@@ -7,8 +7,9 @@ poll_interval = "2s"
 # tmux_socket = "gate-inbox"
 
 # Sessions another session spawned. A child whose pane has exited is archived
-# as soon as its report to the parent lands; one that never reported is kept
-# this long after it exits, then archived too. A child with a live pane is
+# as soon as its report to the parent lands, if it was at rest when it exited;
+# one that never reported, or whose pane went mid-turn, is kept this long
+# after it exits, then archived too. A child with a live pane is
 # never swept, whatever it reads as. The parent's badge goes on
 # counting them as "(+N done)".
 # [children]

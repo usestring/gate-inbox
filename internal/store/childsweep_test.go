@@ -75,7 +75,7 @@ func TestAutoArchivableChildrenTakesAChildThatReportedBack(t *testing.T) {
 	if err := st.CreateSession(sample("p1", "")); err != nil {
 		t.Fatalf("parent: %v", err)
 	}
-	childOf(t, st, "p1", "c1", "dead", time.Minute)
+	exitedChild(t, st, "p1", "c1", "finished")
 	id, _, err := st.Enqueue(InboxMessage{
 		SessionID:  "p1",
 		SenderID:   "c1",
@@ -112,8 +112,9 @@ func TestAutoArchivableChildrenLeavesAChildWhoseReportWasDropped(t *testing.T) {
 	if err := st.CreateSession(sample("p1", "")); err != nil {
 		t.Fatalf("parent: %v", err)
 	}
-	// Young enough that only a delivered report could file it.
-	childOf(t, st, "p1", "c1", "dead", time.Minute)
+	// Young enough that only a delivered report could file it, and at rest
+	// when it exited, so only the drop keeps it.
+	exitedChild(t, st, "p1", "c1", "finished")
 	id, _, err := st.Enqueue(InboxMessage{
 		SessionID: "p1", SenderID: "c1", SenderName: "probe",
 		Body: "done: the answer is 42", SentAt: time.Now(),
@@ -316,7 +317,7 @@ func TestAutoArchivableChildrenIgnoresAReportFromBeforeTheLaunch(t *testing.T) {
 	if err := st.CreateSession(sample("p1", "")); err != nil {
 		t.Fatalf("parent: %v", err)
 	}
-	childOf(t, st, "p1", "c1", "dead", time.Minute)
+	childOf(t, st, "p1", "c1", "finished", time.Minute)
 	stale, _, err := st.Enqueue(InboxMessage{
 		SessionID: "p1", SenderID: "c1", SenderName: "probe",
 		Body: "done: first life", SentAt: time.Now().Add(-time.Hour),
@@ -329,6 +330,10 @@ func TestAutoArchivableChildrenIgnoresAReportFromBeforeTheLaunch(t *testing.T) {
 	}
 	if err := st.SetAgentLaunchedAt("c1", time.Now().Add(-10*time.Minute)); err != nil {
 		t.Fatalf("SetAgentLaunchedAt: %v", err)
+	}
+	// This life came to rest and exited.
+	if err := st.UpdateStatus("c1", "dead"); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
 	}
 	if got := archivable(t, st, 30*time.Minute); got != "" {
 		t.Fatalf("archivable = %q, want nothing on a report the previous life sent", got)

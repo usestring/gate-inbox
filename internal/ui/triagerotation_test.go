@@ -212,10 +212,10 @@ func TestTriageNeverHandsOverDeadSessions(t *testing.T) {
 }
 
 // A hibernated session is resting work that still needs steering, so the
-// drain hands it over once everything awake of its tier is done -- after
-// errored rows -- in smart triage and the strict order alike. The operator's
-// tier still leads: an urgent sleeper comes first. A row that really died
-// stays off.
+// drain hands it over once everything awake of its tier is done, in smart
+// triage and the strict order alike. The operator's tier still leads: an
+// urgent sleeper comes first. Errored rows fall back behind every sleeper,
+// and a row that really died stays off.
 func TestTriageHandsOverHibernatedSessionsLast(t *testing.T) {
 	for _, smart := range []bool{true, false} {
 		sleeper := smartSess("sleeper", status.Dead, time.Minute)
@@ -238,8 +238,8 @@ func TestTriageHandsOverHibernatedSessionsLast(t *testing.T) {
 		dozer.Tool, dozer.Cwd = "claude", "/tmp"
 		m.sessions = append(m.sessions, dozer)
 		m.rebuildRows()
-		if got := drainOrder(m); !slices.Equal(got, []string{"sleeper", "ask", "napping", "broke", "dozer"}) {
-			t.Fatalf("smart=%v: drain = %v, want an untiered sleeper after the errored row", smart, got)
+		if got := drainOrder(m); !slices.Equal(got, []string{"sleeper", "ask", "napping", "dozer", "broke"}) {
+			t.Fatalf("smart=%v: drain = %v, want an untiered sleeper before the errored row", smart, got)
 		}
 		sess, _ := m.sessionByID("sleeper")
 		if m.needsPerson(sess) {

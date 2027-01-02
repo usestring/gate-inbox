@@ -69,7 +69,7 @@ func TestTriageRailOrdersByUrgencyThenOldest(t *testing.T) {
 		t.Fatal("i did not turn triage on")
 	}
 
-	want := []string{"old-block", "new-block", "reviewme", "napping", "crashed", "grinder", "booting", "gone"}
+	want := []string{"old-block", "new-block", "reviewme", "napping", "grinder", "booting", "crashed", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}
@@ -269,7 +269,9 @@ func TestTriageAutoAdvanceWalksTheQueue(t *testing.T) {
 	})
 	m.triage = true
 	m.rebuildRows()
-	if got, want := sessionNames(m), []string{"ask", "done", "broke", "busy"}; !slices.Equal(got, want) {
+	// The errored row falls back under the working one, and the drain, which
+	// never enters the working row, still hands it over.
+	if got, want := sessionNames(m), []string{"ask", "done", "busy", "broke"}; !slices.Equal(got, want) {
 		t.Fatalf("queue = %v want %v", got, want)
 	}
 

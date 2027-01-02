@@ -9,6 +9,8 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
+// Working and delegating rows sort under every live row the drain can hand
+// over; an errored row falls back under them too.
 func TestWorkingSortsBelowEveryWalkableRow(t *testing.T) {
 	for _, smart := range []bool{false, true} {
 		m := buildModel(t)
@@ -25,11 +27,11 @@ func TestWorkingSortsBelowEveryWalkableRow(t *testing.T) {
 		for _, s := range sessions {
 			ids = append(ids, s.ID)
 		}
-		if !sameSet(ids[len(ids)-2:], []string{"busy", "fanout"}) {
-			t.Fatalf("smart=%v: order %v, want working and delegating last", smart, ids)
+		if ids[len(ids)-1] != "broke" || !sameSet(ids[len(ids)-3:len(ids)-1], []string{"busy", "fanout"}) {
+			t.Fatalf("smart=%v: order %v, want working and delegating, then the failed turn, last", smart, ids)
 		}
-		if slices.Index(ids, "shell") < slices.Index(ids, "broke") {
-			t.Fatalf("smart=%v: order %v, want background under the failed turn", smart, ids)
+		if slices.Index(ids, "shell") > slices.Index(ids, "busy") {
+			t.Fatalf("smart=%v: order %v, want background above working", smart, ids)
 		}
 	}
 }
@@ -94,14 +96,14 @@ func TestAWorkingParentIsLiftedOnlyByAQuestion(t *testing.T) {
 		child string
 		want  string
 	}{
-		{status.Finished, "e1"},
+		{status.Finished, "i1"},
 		{status.Waiting, "p1"},
 	} {
 		m := buildModel(t)
 		m.sessions = []store.Session{
 			childSess("p1", "worker", "", "", status.Working, time.Hour),
 			childSess("c1", "probe", "", "p1", tc.child, time.Minute),
-			childSess("e1", "broken", "", "", status.Errored, 3*time.Hour),
+			childSess("i1", "resting", "", "", status.Idle, 3*time.Hour),
 		}
 		m.triage = true
 		m.rebuildRows()
@@ -164,7 +166,8 @@ func TestShellRunningSortsUnderHibernating(t *testing.T) {
 				}
 				return ids
 			}
-			want := []string{"napping", "broke", "asleep", "shell", "busy"}
+			// The errored row falls back under all of them, working included.
+			want := []string{"napping", "asleep", "shell", "busy", "broke"}
 			if got := sorted(nil); !slices.Equal(got, want) {
 				t.Fatalf("order %v, want %v", got, want)
 			}

@@ -129,6 +129,7 @@ func cadenceSession(t *testing.T, m *Model, tool string) store.Session {
 			t.Fatalf("consume fixture launch input: %v", err)
 		}
 	}
+	awaitAgentStarted(t, m, sess)
 	if err := m.tmux.SendKeys(sess.ID, "\n❯ "); err != nil {
 		t.Fatal(err)
 	}

@@ -209,7 +209,7 @@ func (m *Model) checkFinishedWithJev() tea.Cmd {
 		return nil
 	}
 	sess, identity, ok := m.jevFinishCandidate()
-	if !ok || m.classifierHeld(store.FinishCheckSetting, true) {
+	if !ok || m.classifierHeld(store.FinishCheckSetting) {
 		return nil
 	}
 	if m.jevFinish.checked == nil {

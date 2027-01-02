@@ -14,7 +14,7 @@ import (
 )
 
 // Several defaults act for the operator without being asked: they leave an
-// outside pane as it is, send session text to the classifier, pass PR
+// outside pane as it is, run the finish check on a stopped session, pass PR
 // reviews back to the session, pick the CLI for a new session and hibernate
 // idle ones. An operator who never chose any of that should hear about each
 // once, at the moment it first happens, with where to change it -- and then
@@ -129,18 +129,19 @@ func (m *Model) classifierWaiting(setting string) bool {
 	return value == "" && !m.noticeSeen(noticeClassifier)
 }
 
-// classifierHeld reports whether a send to the classifier that setting would
-// make must wait, and puts the notice up while it does. A switch the operator
-// turned on sends at once. One on only because it ships on sends nothing
-// until a key has been pressed with the notice on screen (ackClassifierNotice):
-// a notice nobody was there to read, or one another toast covered, holds the
-// text back. A key the operator pressed puts it up at once; the finish check
-// only over an empty status bar, so it waits out another toast, not hides it.
-func (m *Model) classifierHeld(setting string, background bool) bool {
+// classifierHeld reports whether a background send to the classifier that
+// setting would make must wait, and puts the notice up while it does. A switch
+// the operator turned on sends at once. One on only because it ships on sends
+// nothing until a key has been pressed with the notice on screen
+// (ackClassifierNotice): a notice nobody was there to read, or one another
+// toast covered, holds the text back. It goes up only over an empty status
+// bar, so it waits out another toast, not hides it. Smart copy has no notice:
+// its key is pressed on purpose, and that press is the choice.
+func (m *Model) classifierHeld(setting string) bool {
 	if !m.classifierWaiting(setting) {
 		return false
 	}
-	if m.classifierNotice == "" || !background || m.errBar.text == "" {
+	if m.classifierNotice == "" || m.errBar.text == "" {
 		m.classifierNotice = m.classifierNoticeText()
 		m.reportDone(m.classifierNotice)
 	}
@@ -180,26 +181,9 @@ func (m *Model) refreshFinishCheckWaits() {
 	m.finishCheckWaits = m.jevFinishCheck && m.classifierWaiting(store.FinishCheckSetting)
 }
 
-// classifierNoticeText names the switches on only by default, since those are
-// the ones the notice is for.
 func (m *Model) classifierNoticeText() string {
-	var features []string
-	if m.jevFinishCheck && !m.settingSet(store.FinishCheckSetting) {
-		features = append(features, "the finish check")
-	}
-	if m.jevCopyOn && !m.settingSet(jevCopySetting) {
-		features = append(features, "smart copy")
-	}
-	subject := strings.Join(features, " and ")
-	if subject == "" {
-		subject = "this"
-	}
-	verb := "sends"
-	if len(features) > 1 {
-		verb = "send"
-	}
-	return fmt.Sprintf("%s %s session text to %s · %s → Experimental features turns %s off",
-		upperFirst(subject), verb, m.classifierProvider().Name(), m.settingsKey(), plural(len(features), "it", "them"))
+	return fmt.Sprintf("The finish check sends session text to %s · %s → Experimental features turns it off",
+		m.classifierProvider().Name(), m.settingsKey())
 }
 
 // prFeedbackActs reports whether a PR refresh carries something PR feedback
@@ -211,13 +195,6 @@ func prFeedbackActs(prs map[string]forge.PR) bool {
 		}
 	}
 	return false
-}
-
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // watchPRFeedback marks the PR refreshes that carry feedback while

@@ -425,7 +425,8 @@ Run `bash hooks/skill-gate-inbox-priority.test.sh` from the Gate Inbox checkout 
 Gate Inbox uses TypeSafe's Jev as the default classifier for the features below. Add a Jev API
 key under Settings → Classifier, then set the features you want under Settings → Experimental.
 You can also select Clef as the classifier. The finish check and smart copy ship on and do nothing
-without a key; with one, the board says once where session text goes before either sends any.
+without a key; with one, the board says once where session text goes before the finish check
+sends any, and smart copy sends only when you press its key.
 
 - **Finish check.** The selected classifier compares a Claude Code session's opening request
   with its end state. It reports high-confidence completions and can resume aligned work blocked

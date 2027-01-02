@@ -251,7 +251,7 @@ func (m *Model) readJevTurn(sess store.Session, turn, run string) (tea.Model, te
 		m.errBar.text = "Copy needs a configured provider (Settings → Classifier)"
 		return m, nil
 	}
-	if m.conversation == nil || m.classifierHeld(jevCopySetting, false) {
+	if m.conversation == nil {
 		return m, nil
 	}
 	m.jevCopy.busy = true

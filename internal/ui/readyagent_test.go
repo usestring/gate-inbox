@@ -300,3 +300,40 @@ func TestAnInstantLaunchElsewhereColdStartsAndEndsTheReadyAgent(t *testing.T) {
 	}
 	assertReadyGone(t, m, rec)
 }
+
+// The first ready agent the warmer leaves for an operator who never chose
+// is announced once, with its cost and where to turn it off.
+func TestTheFirstDefaultReadyAgentIsAnnouncedOnce(t *testing.T) {
+	m := buildModel(t)
+	m.noteReadyAgent()
+	if m.errBar.text != "" {
+		t.Fatalf("a notice with no ready agent waiting: %q", m.errBar.text)
+	}
+	rec := readyagent.Record{ID: "standin", Spec: readyagent.Spec{Kind: readyagent.ToolCodex}, CreatedAt: time.Now()}
+	if err := readyagent.Save(m.hooks.ConfigDir(), rec); err != nil {
+		t.Fatal(err)
+	}
+	m.noteReadyAgent()
+	for _, want := range []string{"300 MB", "Ready agent turns it off"} {
+		if !strings.Contains(m.errBar.text, want) {
+			t.Fatalf("notice %q lacks %q", m.errBar.text, want)
+		}
+	}
+	m.errBar.text = ""
+	m.noteReadyAgent()
+	if m.errBar.text != "" {
+		t.Fatal("the notice was shown twice")
+	}
+
+	chose := buildModel(t)
+	if err := chose.store.SetSetting(store.ReadyAgentSetting, "on"); err != nil {
+		t.Fatal(err)
+	}
+	if err := readyagent.Save(chose.hooks.ConfigDir(), rec); err != nil {
+		t.Fatal(err)
+	}
+	chose.noteReadyAgent()
+	if chose.errBar.text != "" {
+		t.Fatalf("a notice for an operator who turned it on: %q", chose.errBar.text)
+	}
+}

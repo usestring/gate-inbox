@@ -3,8 +3,10 @@ package app
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -362,5 +364,63 @@ func TestWarmerWatchesTheCodexHomeTheAgentStartedWith(t *testing.T) {
 	r.w.tick()
 	if r.panes.live[first.ID] {
 		t.Fatal("an edit to the agent's moved config.toml kept it")
+	}
+}
+
+func TestWarmerReadsTheCLIInsideTheKeyConfinement(t *testing.T) {
+	r := newWarmerRig(t)
+	moved := t.TempDir()
+	config := filepath.Join(moved, "config.toml")
+	if err := os.WriteFile(config, []byte("model = \"a\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := r.w.cfg.Tools["codex"]
+	tool.Command = "env CODEX_HOME=" + moved + " codex"
+	r.w.cfg.Tools["codex"] = tool
+	spec := codexSpec(t.TempDir())
+	composed, err := readyagent.Preview(r.w.manager, "codex", tool, tool.Command, spec, "e5e5e5e5", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(strings.TrimPrefix(composed.Command, "exec "), "env ") {
+		t.Fatalf("the launch was not confined, so this test proves nothing: %s", composed.Command)
+	}
+	codex, err := exec.LookPath("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.demand(t, spec)
+	r.w.tick()
+	first := mustReady(t, r)
+	if resolved, _ := filepath.EvalSymlinks(codex); first.CLI != resolved {
+		t.Fatalf("record stamps CLI %q, want the Codex binary %q", first.CLI, resolved)
+	}
+	if first.ConfigEnv["CODEX_HOME"] != moved {
+		t.Fatalf("record keeps CODEX_HOME %q, want the one inside the command, %q", first.ConfigEnv["CODEX_HOME"], moved)
+	}
+	r.spare = false
+	r.w.tick()
+	if rec, ok := r.ready(); !ok || rec.ID != first.ID {
+		t.Fatal("an unchanged agent was retired")
+	}
+	if err := os.WriteFile(config, []byte("model = \"bb\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.w.tick()
+	if r.panes.live[first.ID] {
+		t.Fatal("an edit to the inner CODEX_HOME's config.toml kept the agent")
+	}
+
+	r.spare = true
+	r.clock = r.clock.Add(readyCooldown + time.Second)
+	r.w.tick()
+	second := mustReady(t, r)
+	r.spare = false
+	if err := os.WriteFile(codex, []byte("#!/bin/sh\n# upgraded\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.w.tick()
+	if r.panes.live[second.ID] {
+		t.Fatal("replacing the Codex binary kept the agent")
 	}
 }

@@ -70,12 +70,13 @@ func Compose(manager *hooks.Manager, toolName string, tool config.Tool, spec Spe
 	if err != nil {
 		return Plan{}, err
 	}
-	command, env, err := Preview(manager, toolName, tool, plan.Command, spec, id, contributed)
+	composed, err := Preview(manager, toolName, tool, plan.Command, spec, id, contributed)
 	if err != nil {
 		return Plan{}, err
 	}
-	in.CLI = CLIOf(command)
-	in.Env = ConfigEnv(command, env)
+	command, env := composed.Command, composed.Env
+	in.CLI = composed.CLI
+	in.Env = composed.ConfigEnv
 	context := Context(spec, in)
 	if context == Unchecked {
 		return Plan{}, ErrUnchecked

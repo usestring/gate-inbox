@@ -102,7 +102,7 @@ func readyMatch(cfg config.Config, manager *hooks.Manager, st *store.Store, driv
 	if spec != rec.Spec || sess.ID != rec.ID || sess.MigrationID != "" {
 		return false
 	}
-	command, env, err := readyagent.Preview(manager, sess.Tool, tool, baseCommand, spec, sess.ID, contributed)
+	composed, err := readyagent.Preview(manager, sess.Tool, tool, baseCommand, spec, sess.ID, contributed)
 	if err != nil {
 		return false
 	}
@@ -113,10 +113,9 @@ func readyMatch(cfg config.Config, manager *hooks.Manager, st *store.Store, driv
 	home, _ := os.UserHomeDir()
 	context := readyagent.Context(spec, readyagent.ContextInputs{
 		Config: cfg, ConfigDir: manager.ConfigDir(), Settings: settings,
-		CLI: readyagent.CLIOf(command), Home: home, Now: time.Now(),
-		Env: readyagent.ConfigEnv(command, env),
+		CLI: composed.CLI, Home: home, Now: time.Now(), Env: composed.ConfigEnv,
 	})
-	if readyagent.Fingerprint(sess.Tool, tool, spec, command, env, context) != rec.Fingerprint {
+	if readyagent.Fingerprint(sess.Tool, tool, spec, composed.Command, composed.Env, context) != rec.Fingerprint {
 		return false
 	}
 	return readyagent.Alive(manager, driver, rec.ID)

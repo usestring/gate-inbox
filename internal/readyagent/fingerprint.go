@@ -26,13 +26,27 @@ import (
 // for the Prepared tool, and contributed the extensions' environment for
 // the launch. The warmer and the claim both call it with their own inputs,
 // and the fingerprints of the two answers decide the claim.
-func Preview(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand string, spec Spec, id string, contributed map[string]string) (string, map[string]string, error) {
-	command := launch.WithEffort(toolName, tool, baseCommand, spec.Effort)
-	command, err := launch.WithSkipPermissions(toolName, tool, command, spec.Dir, spec.Skip)
+func Preview(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand string, spec Spec, id string, contributed map[string]string) (Composed, error) {
+	inner := launch.WithEffort(toolName, tool, baseCommand, spec.Effort)
+	inner, err := launch.WithSkipPermissions(toolName, tool, inner, spec.Dir, spec.Skip)
 	if err != nil {
-		return "", nil, err
+		return Composed{}, err
 	}
-	return launch.Compose(manager, toolName, tool, command, id, spec.Model, spec.Account, "", spec.Skip, contributed)
+	command, env, err := launch.Compose(manager, toolName, tool, inner, id, spec.Model, spec.Account, "", spec.Skip, contributed)
+	if err != nil {
+		return Composed{}, err
+	}
+	return Composed{Command: command, Env: env, CLI: CLIOf(inner), ConfigEnv: ConfigEnv(inner, env)}, nil
+}
+
+// Composed is a previewed launch.
+type Composed struct {
+	Command string
+	Env     map[string]string
+	// CLI and ConfigEnv are read from the command before the launch wraps
+	// it in its key confinement, whose first word is the sandbox binary.
+	CLI       string
+	ConfigEnv map[string]string
 }
 
 // Fingerprint digests everything a launch is fixed to at start: the tool's

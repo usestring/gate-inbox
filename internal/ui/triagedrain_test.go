@@ -35,6 +35,7 @@ func liveHookedSession(t *testing.T, m *Model, name string) store.Session {
 	m.leaveFocusForFixture(t)
 	for _, sess := range m.sessionRows() {
 		if sess.Name == name {
+			awaitAgentStarted(t, m, sess)
 			// A pane with nothing painted on it is a session still booting as
 			// far as the poller is concerned, and it holds every session at
 			// starting for the grace window. A real agent has printed its

@@ -5,12 +5,15 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/usestring/gate-inbox/internal/agentsession"
 	"github.com/usestring/gate-inbox/internal/band"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/mcpreg"
@@ -42,14 +45,78 @@ func queueMessage(t *testing.T, m *Model, targetID, body string) int64 {
 
 func spawnedSession(t *testing.T, m *Model, tool string) store.Session {
 	t.Helper()
-	if err := m.spawnSession(tool, "worker", t.TempDir(), "", "", false); err != nil {
+	id, err := m.spawnSessionAs(tool, "", "worker", t.TempDir(), "", "", false, store.SourceUser)
+	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	sess, err := m.store.Get(id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitAgentStarted(t, m, sess)
 	return sess
+}
+
+// awaitAgentStarted waits until the pane runs a program from the tool's
+// command, or the launch script has recorded that the agent already exited.
+// WHY: the launch script clears the screen just before the agent runs, so
+// keys a test types earlier are echoed and then wiped, and a slow start
+// turns that into a pane missing what the test typed.
+func awaitAgentStarted(t *testing.T, m *Model, sess store.Session) {
+	t.Helper()
+	tool := m.cfg.Tools[sess.Tool]
+	programs := agentPrograms(tool.Command)
+	if tool.Shell || len(programs) == 0 {
+		return
+	}
+	root, err := m.tmux.PanePID(sess.ID)
+	if err != nil {
+		t.Fatalf("pane pid: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if runsProgram(agentsession.NewProcs(), root, programs) {
+			return
+		}
+		if _, err := os.Stat(m.hooks.ExitFile(sess.ID)); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never started any of %v", sess.Tool, programs)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// agentPrograms names the programs a tool command runs, leaving out the
+// shells that wrap them: the launch shell is a shell too, and is running
+// before the clear.
+func agentPrograms(command string) map[string]bool {
+	programs := map[string]bool{}
+	for _, word := range strings.FieldsFunc(command, func(r rune) bool {
+		return r == ' ' || r == '\'' || r == '"' || r == ';' || r == '&' || r == '|' || r == '>' || r == '<'
+	}) {
+		name := filepath.Base(word)
+		switch {
+		case strings.HasPrefix(word, "-"), strings.Contains(word, "="):
+		case name == "sh", name == "bash", name == "zsh", name == "dash", name == "exec", name == "env":
+		default:
+			programs[name] = true
+		}
+	}
+	return programs
+}
+
+func runsProgram(procs agentsession.Procs, pid int, programs map[string]bool) bool {
+	for _, child := range procs.Children(pid) {
+		if fields := strings.Fields(procs.Args(child)); len(fields) > 0 && programs[filepath.Base(fields[0])] {
+			return true
+		}
+		if runsProgram(procs, child, programs) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestDirectAgentRequiresAMatchingForegroundCommand(t *testing.T) {

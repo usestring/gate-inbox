@@ -35,7 +35,7 @@ func TestAutoRouteAsksTheDeciderBeforeTheChooser(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
 	useDefaultTool(t, m, "claude")
-	m.newSessionAgent = newSessionAgentAuto
+	chooseAutoAgent(t, m)
 	useToolChooser(t, func(extension.ToolRequest) (string, error) { return "claude", nil })
 	var asked []string
 	useToolDecider(t, func(req extension.ToolRequest) (extension.ToolDecision, error) {

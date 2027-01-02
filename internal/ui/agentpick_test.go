@@ -39,6 +39,17 @@ func useToolChooser(t *testing.T, choose func(extension.ToolRequest) (string, er
 	t.Cleanup(accounts.UseChooser(func() (extension.AccountChooser, error) { return fake, nil }))
 }
 
+// chooseAutoAgent sets new_session_agent to auto as Settings would, for a
+// test reading the launch's own status line without the one-time notice an
+// unset choice adds to it.
+func chooseAutoAgent(t *testing.T, m *Model) {
+	t.Helper()
+	if err := m.store.SetSetting(newSessionAgentSetting, newSessionAgentAuto); err != nil {
+		t.Fatal(err)
+	}
+	m.newSessionAgent = newSessionAgentAuto
+}
+
 func TestAutoRouteStartsAnEnabledCLI(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
@@ -294,7 +305,7 @@ func TestAutoRouteLaunchesAtTheTopLevelWhenTheGroupClosedWhileTheChooserAnswers(
 				m := buildModel(t)
 				groupAt(t, m, "origin", filepath.Join(t.TempDir(), "origin-repo"))
 				useDefaultTool(t, m, "claude")
-				m.newSessionAgent = newSessionAgentAuto
+				chooseAutoAgent(t, m)
 				useToolChooser(t, func(extension.ToolRequest) (string, error) { return answer.tool, answer.err })
 				_, cmd := m.startNewSession()
 				if cmd == nil {
@@ -1184,7 +1195,7 @@ func useExplainingChooser(t *testing.T, reason string, choose func(extension.Too
 func TestAutoRouteReportsTheChoosersReason(t *testing.T) {
 	m := buildModel(t)
 	groupAt(t, m, "proj", filepath.Join(t.TempDir(), "sample-repo"))
-	m.newSessionAgent = newSessionAgentAuto
+	chooseAutoAgent(t, m)
 	useExplainingChooser(t, "rank 1: ready-tool has quota above its reserve", func(extension.ToolRequest) (string, error) { return "ready-tool", nil })
 	_, cmd := m.startNewSession()
 	_, spawn := m.update(cmd())

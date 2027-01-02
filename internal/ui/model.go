@@ -1105,6 +1105,10 @@ type Model struct {
 	// noticesSeen is the one-time notices about defaults already shown
 	// (defaultnotice.go), read from the store on first use.
 	noticesSeen map[string]bool
+	// autoNoticeGen is the holding box of a launch whose CLI the board
+	// chose, so the automatic agent notice is raised when that launch
+	// lands rather than before it starts, where its own lines replace it.
+	autoNoticeGen uint64
 	// classifierNotice is the classifier notice's text while it waits for
 	// a key press on screen; empty once read or never raised.
 	classifierNotice string

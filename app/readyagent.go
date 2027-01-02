@@ -124,6 +124,10 @@ func (w *readyWarmer) tick() {
 			if readyagent.Retire(w.manager, w.panes, rec, now) {
 				logging.Info("ended a ready agent", "tool", rec.Spec.Tool, "session", rec.ID, "reason", reason)
 			}
+			if reason == reasonNotRunning {
+				// WHY: a CLI that exits as it starts would otherwise be restarted every tick.
+				w.cooldown[kind] = now.Add(readyCooldown)
+			}
 		}
 		if !enabled || !memoryOK || !wanted || now.Before(w.cooldown[kind]) || !w.spare() {
 			continue
@@ -134,6 +138,9 @@ func (w *readyWarmer) tick() {
 		}
 	}
 }
+
+// reasonNotRunning is why a ready agent whose CLI exited is retired.
+const reasonNotRunning = "its agent is not running"
 
 func (w *readyWarmer) retireReason(rec readyagent.Record, spec readyagent.Spec, wanted, enabled, memoryOK bool, now time.Time) string {
 	switch {
@@ -148,7 +155,7 @@ func (w *readyWarmer) retireReason(rec readyagent.Record, spec readyagent.Spec, 
 	case spec != rec.Spec:
 		return "the last launch asked for another"
 	case !readyagent.Alive(w.manager, w.panes, rec.ID):
-		return "its agent is not running"
+		return reasonNotRunning
 	}
 	in, ok := w.contextInputs(now)
 	if !ok {

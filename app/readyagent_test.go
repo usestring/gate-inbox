@@ -211,6 +211,30 @@ func TestWarmerRetires(t *testing.T) {
 	}
 }
 
+func TestWarmerCoolsDownAfterItsAgentExits(t *testing.T) {
+	r := newWarmerRig(t)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	first := mustReady(t, r)
+	exit := r.w.manager.ExitFile(first.ID)
+	if err := os.MkdirAll(filepath.Dir(exit), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exit, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.clock = r.clock.Add(readyTick)
+	r.w.tick()
+	if _, ok := r.ready(); ok || r.starts != 1 {
+		t.Fatalf("a CLI that exited was restarted at once (%d starts)", r.starts)
+	}
+	r.clock = r.clock.Add(readyCooldown + time.Second)
+	r.w.tick()
+	if r.starts != 2 {
+		t.Fatalf("no new start after the cooldown (%d starts)", r.starts)
+	}
+}
+
 func TestWarmerReplacesOneForAnotherSpec(t *testing.T) {
 	r := newWarmerRig(t)
 	r.demand(t, codexSpec(t.TempDir()))

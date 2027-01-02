@@ -127,7 +127,7 @@ func TestCIFeedbackOptInUsesBoardRefreshAndDisablingRetiresQueue(t *testing.T) {
 	}
 }
 
-func TestPRFeedbackOptInUsesBoardRefreshAndDisablingRetiresQueue(t *testing.T) {
+func TestPRFeedbackIsOnUnlessSetOffAndDisablingRetiresQueue(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "board.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -159,16 +159,17 @@ func TestPRFeedbackOptInUsesBoardRefreshAndDisablingRetiresQueue(t *testing.T) {
 		}
 		return n
 	}
+	cfg.Work.PRFeedback = new(false)
 	refresh()
 	if n := queued(); n != 0 {
-		t.Fatalf("default feedback: %d", n)
+		t.Fatalf("feedback set off still queued: %d", n)
 	}
-	cfg.Work.PRFeedback = true
+	cfg.Work.PRFeedback = nil
 	refresh()
 	if n := queued(); n != 1 {
-		t.Fatalf("enabled feedback: %d", n)
+		t.Fatalf("default feedback: %d", n)
 	}
-	cfg.Work.PRFeedback = false
+	cfg.Work.PRFeedback = new(false)
 	newWorkTracker(cfg, st)
 	if n := queued(); n != 0 {
 		t.Fatalf("disabled feedback still queued: %d", n)

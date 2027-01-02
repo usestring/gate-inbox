@@ -101,7 +101,8 @@ picks them back up.
 
 **Spawn.** `ctrl+n` asks which agent and starts a session in the selected group. `ctrl+j` is the
 quick key: it starts the agent **new session agent** in settings names (last used, default tool or
-auto) without asking, and asks only while that setting is on ask. `ctrl+alt+n` opens the full form
+auto) without asking, and asks only while that setting is on ask. Unset, it is auto where the
+build can choose an agent and ask elsewhere. `ctrl+alt+n` opens the full form
 (tool, name, directory, first prompt, group). Agents name their own sessions after the task.
 
 **Reuse prompts (experimental).** Enable **Prompt suggestions** under Settings → Experimental

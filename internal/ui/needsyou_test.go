@@ -14,6 +14,7 @@ func needsYouPhone(t *testing.T) *Model {
 	t.Helper()
 	m := buildModel(t)
 	m.width, m.height = phoneCols, phoneRows
+	m.reviewQueue = false // its tab row would lead the frame
 	m.sessions = []store.Session{
 		{ID: "a", Name: "alpha", Tool: "claude", Group: "g", Status: status.Working},
 		{ID: "b", Name: "bravo", Tool: "claude", Group: "g", Status: status.Waiting},

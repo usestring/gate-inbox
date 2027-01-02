@@ -61,8 +61,8 @@ func askedTwice(looks [][]int) int {
 }
 
 // How many reviews are prepared ahead depends on what triage walks: none
-// for sessions alone, 5 for both, 10 for reviews alone. reviews.batch
-// replaces the 5 and the 10, never the 0.
+// for sessions alone, 2 for both, 10 for reviews alone. reviews.batch
+// replaces the 2 and the 10, never the 0.
 func TestReviewDepthFollowsWhatTriageWalks(t *testing.T) {
 	for _, tc := range []struct {
 		content string
@@ -71,7 +71,7 @@ func TestReviewDepthFollowsWhatTriageWalks(t *testing.T) {
 	}{
 		{triageContentSessions, 0, 0},
 		{triageContentSessions, 7, 0},
-		{triageContentBoth, 0, 5},
+		{triageContentBoth, 0, 2},
 		{triageContentBoth, 7, 7},
 		{triageContentReviews, 0, 10},
 		{triageContentReviews, 7, 7},
@@ -230,6 +230,7 @@ func TestOpeningAHeldReviewByHandPreparesNothing(t *testing.T) {
 // ones it held, at once, until the batch is full; none is asked twice.
 func TestTheBatchLooksPastHeldPullRequestsUntilFull(t *testing.T) {
 	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Batch = 5 // room to look past held ones
 	m.cfg.Integrations.Reviews.Prepare = new(bool)
 	looks := recordLooks(m, func(pr *forge.PR) {
 		if pr.Number > 2 && pr.Number <= 15 {
@@ -258,6 +259,7 @@ func TestTheBatchLooksPastHeldPullRequestsUntilFull(t *testing.T) {
 // again at once, and its next turn asks only pull requests not yet asked.
 func TestABatchWithEveryCandidateHeldStopsCleanly(t *testing.T) {
 	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Batch = 5 // room to look past held ones
 	m.cfg.Integrations.Reviews.Prepare = new(bool)
 	looks := recordLooks(m, func(pr *forge.PR) { pr.Mergeable = false })
 	runAhead(t, m, m.keepReviewsAhead())
@@ -321,6 +323,7 @@ func TestTriagePassesOverAReviewStillBeingBriefed(t *testing.T) {
 // places still open.
 func TestAnUnknownAnswerKeepsItsPlaceThroughTheNextTopUp(t *testing.T) {
 	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Batch = 5 // room to look past held ones
 	m.cfg.Integrations.Reviews.Prepare = new(bool)
 	firstAsk := true
 	looks := recordLooks(m, func(pr *forge.PR) {
@@ -339,6 +342,7 @@ func TestAnUnknownAnswerKeepsItsPlaceThroughTheNextTopUp(t *testing.T) {
 // ask is pending adds to it: both keep their places and are asked again.
 func TestUnknownAnswersFromTwoTopUpsBothKeepTheirPlaces(t *testing.T) {
 	m := depthBoard(t, 30, triageContentBoth)
+	m.cfg.Integrations.Reviews.Batch = 5 // room to look past held ones
 	m.cfg.Integrations.Reviews.Prepare = new(bool)
 	asked := map[int]int{}
 	looks := recordLooks(m, func(pr *forge.PR) {

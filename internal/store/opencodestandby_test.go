@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// The standby ships off: a board with no state.db, or one that never
-// set it, has it off, and only "on" turns it on. Reading it never
+// The standby ships on: a board that never set it has it on, "off" turns
+// it off, and a board with no state.db has it off. Reading it never
 // creates the database.
 func TestOpenCodeStandbyOn(t *testing.T) {
 	dir := t.TempDir()
@@ -24,7 +24,7 @@ func TestOpenCodeStandbyOn(t *testing.T) {
 	for _, c := range []struct {
 		value string
 		want  bool
-	}{{"", false}, {"off", false}, {"on", true}, {"off", false}} {
+	}{{"", true}, {"off", false}, {"on", true}, {"off", false}} {
 		if c.value != "" {
 			if err := st.SetSetting(OpenCodeStandbySetting, c.value); err != nil {
 				t.Fatal(err)

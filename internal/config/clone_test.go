@@ -193,7 +193,7 @@ func TestCloneConfigCoversAllFields(t *testing.T) {
 		"Config.Tools[].InterruptKeys": true, "Config.Tools[].Models": true,
 		"Config.Tools[].Rules": true, "Config.Tools[].StashInputKeys": true,
 		"Config.Tools[].TypedPromptPrefixes": true, "Config.Tracing.ReadableRepos": true,
-		"Config.Work.ArtifactHosts": true,
+		"Config.Work.ArtifactHosts": true, "Config.Work.PRFeedback": true,
 	}
 	onStack := map[reflect.Type]bool{}
 	var walk func(typ reflect.Type, path string)

@@ -8,12 +8,15 @@ import (
 	"github.com/usestring/gate-inbox/internal/store"
 )
 
-// Archiving is confirmed because it ends an agent, and it is confirmed every
+// Archiving was confirmed because it ends an agent, and confirmed every
 // single time because nothing could take the answer back. Those are one
 // argument, not two: a dialog is the price of an act with no undo. So the
-// setting that turns the dialog off arrives with the undo that pays for it,
+// setting that turns the dialog off arrived with the undo that pays for it,
 // and never on its own -- an operator who cannot see they mis-keyed is worse
-// off than one who was asked.
+// off than one who was asked. With the undo in place the dialog is off until
+// the operator turns it on: a kill of one picked-out session files it at
+// once and says how to bring it back. A kill that takes more than one
+// session still asks (see confirmSilenceable).
 
 const (
 	archiveConfirmSetting = "archive_confirm"
@@ -24,7 +27,14 @@ const (
 // archiveConfirmModes is the setting's cycle order.
 var archiveConfirmModes = confirmAskModes
 
+// storedArchiveConfirm reads archive_confirm. Unset is never, since the undo
+// covers a kill answered without the dialog; an unreadable store or an
+// unknown value still asks, as every confirm setting does.
 func storedArchiveConfirm(st *store.Store) string {
+	chosen, err := st.Setting(archiveConfirmSetting)
+	if err == nil && chosen == "" {
+		return archiveConfirmNever
+	}
 	return storedConfirmAsk(st, archiveConfirmSetting)
 }
 

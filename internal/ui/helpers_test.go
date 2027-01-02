@@ -226,6 +226,11 @@ func buildModelWithStorePath(t testing.TB) (*Model, string) {
 	if err := st.SetSetting(triageSetting, "off"); err != nil {
 		t.Fatalf("disable triage: %v", err)
 	}
+	// Most kill and archive tests are about the dialog, which ships off now
+	// that an archive can be undone. A test of the default clears this.
+	if err := st.SetSetting(archiveConfirmSetting, archiveConfirmAlways); err != nil {
+		t.Fatalf("ask before archiving: %v", err)
+	}
 
 	driver := newTestDriver(t, testSocket)
 	engine, err := status.NewEngine(cfg)

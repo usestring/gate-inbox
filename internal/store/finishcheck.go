@@ -15,8 +15,7 @@ const FinishCheckSetting = "experimental_jev_finish_check"
 
 // FinishCheckEnabled reports whether the finish check is on.
 func (s *Store) FinishCheckEnabled() bool {
-	value, err := s.Setting(FinishCheckSetting)
-	return err == nil && value == "on"
+	return s.switchEnabled(FinishCheckSetting)
 }
 
 // FinishCheckOn is FinishCheckEnabled for the board in configDir, read
@@ -26,9 +25,10 @@ func FinishCheckOn(configDir string) bool {
 	return settingIsOn(configDir, FinishCheckSetting)
 }
 
-// settingIsOn reports whether setting is "on" for the board in configDir,
-// read without creating or migrating its state.db. A board whose store is
-// missing or unreadable has every setting off, as one that never set it.
+// settingIsOn reports whether setting is on for the board in configDir, read
+// without creating or migrating its state.db. A board whose store is missing
+// or unreadable has every setting off, as one that never set it; a readable
+// one with the setting unset has its default (SwitchOn).
 func settingIsOn(configDir, setting string) bool {
 	path := filepath.Join(configDir, "state.db")
 	if _, err := os.Stat(path); err != nil {
@@ -40,5 +40,5 @@ func settingIsOn(configDir, setting string) bool {
 	}
 	defer st.Close()
 	value, err := st.Setting(setting)
-	return err == nil && value == "on"
+	return err == nil && SwitchOn(setting, value)
 }

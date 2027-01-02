@@ -61,9 +61,8 @@ poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# The board uses conversation titles for names, and asks a session to name
-# itself only when its user's prompt is just a link. true asks every session
-# at launch; false never asks.
+# The board uses conversation titles for names and never asks a session to
+# name itself. true asks every session at launch.
 # [naming]
 # ask = true
 
@@ -75,6 +74,7 @@ poll_interval = "2s"
 # Return human review requests, unresolved current-commit threads and confirmed
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
+# On unless set false; it needs the GitHub integration.
 # pr_feedback = false
 #
 # Your own page hosts. A shell command a session runs that matches publish is

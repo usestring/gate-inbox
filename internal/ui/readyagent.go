@@ -114,6 +114,7 @@ func readyMatch(cfg config.Config, manager *hooks.Manager, st *store.Store, driv
 	context := readyagent.Context(spec, readyagent.ContextInputs{
 		Config: cfg, ConfigDir: manager.ConfigDir(), Settings: settings,
 		CLI: readyagent.CLIOf(command), Home: home, Now: time.Now(),
+		Env: readyagent.ConfigEnv(command, env),
 	})
 	if readyagent.Fingerprint(sess.Tool, tool, spec, command, env, context) != rec.Fingerprint {
 		return false

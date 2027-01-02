@@ -35,15 +35,16 @@ func (p *warmerPanes) ReadyIDs() ([]string, error) {
 }
 
 type warmerRig struct {
-	w       *readyWarmer
-	panes   *warmerPanes
-	dir     string
-	clock   time.Time
-	stored  string
-	memory  readyagent.Memory
-	spare   bool
-	starts  int
-	failing error
+	w           *readyWarmer
+	panes       *warmerPanes
+	dir         string
+	clock       time.Time
+	stored      string
+	memory      readyagent.Memory
+	spare       bool
+	starts      int
+	failing     error
+	sensitivity string
 }
 
 func newWarmerRig(t *testing.T) *warmerRig {
@@ -75,6 +76,9 @@ func newWarmerRig(t *testing.T) *warmerRig {
 		choice:   func() string { return r.stored },
 		overlap:  func() bool { return false },
 		settings: func() (map[string]string, error) { return map[string]string{}, nil },
+		sensitivity: func() string {
+			return hibernateSensitivity(r.w.cfg, func(string) (string, error) { return r.sensitivity, nil })
+		},
 		paneSize: func() (int, int, error) { return 80, 24, nil },
 		memory:   func() readyagent.Memory { return r.memory },
 		spare:    func() bool { return r.spare },
@@ -235,6 +239,41 @@ func TestWarmerCoolsDownAfterItsAgentExits(t *testing.T) {
 	}
 }
 
+func TestWarmerFollowsTheStoredHibernationSensitivity(t *testing.T) {
+	r := newWarmerRig(t)
+	r.memory = readyagent.Memory{Percent: 58, OK: true}
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	first := mustReady(t, r)
+	// High trims from 60%, so its limit is 55%: 58% is no longer spare.
+	r.sensitivity = "high"
+	r.w.tick()
+	if r.panes.live[first.ID] {
+		t.Fatal("the ready agent outlived a switch to high sensitivity at 58% memory")
+	}
+}
+
+func TestHibernateSensitivityMatchesTheSweep(t *testing.T) {
+	cfg := config.Config{HibernateSensitivity: "low"}
+	stored := func(value string, err error) func(string) (string, error) {
+		return func(string) (string, error) { return value, err }
+	}
+	cases := []struct {
+		name    string
+		setting func(string) (string, error)
+		want    string
+	}{
+		{"stored choice wins", stored("high", nil), "high"},
+		{"unset follows the config", stored("", nil), "low"},
+		{"unreadable is the strictest", stored("", errors.New("locked")), "high"},
+	}
+	for _, c := range cases {
+		if got := hibernateSensitivity(cfg, c.setting); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestWarmerReplacesOneForAnotherSpec(t *testing.T) {
 	r := newWarmerRig(t)
 	r.demand(t, codexSpec(t.TempDir()))
@@ -294,4 +333,34 @@ func mustReady(t *testing.T, r *warmerRig) readyagent.Record {
 		t.Fatal("no ready agent")
 	}
 	return rec
+}
+
+func TestWarmerWatchesTheCodexHomeTheAgentStartedWith(t *testing.T) {
+	moved := t.TempDir()
+	config := filepath.Join(moved, "config.toml")
+	if err := os.WriteFile(config, []byte("model = \"a\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", moved)
+	r := newWarmerRig(t)
+	r.demand(t, codexSpec(t.TempDir()))
+	r.w.tick()
+	first := mustReady(t, r)
+	if first.ConfigEnv["CODEX_HOME"] != moved {
+		t.Fatalf("record keeps CODEX_HOME %q, want %q", first.ConfigEnv["CODEX_HOME"], moved)
+	}
+	// The board's own environment moving does not change what the agent read.
+	t.Setenv("CODEX_HOME", t.TempDir())
+	r.spare = false
+	r.w.tick()
+	if rec, ok := r.ready(); !ok || rec.ID != first.ID {
+		t.Fatal("the warmer checked the board's CODEX_HOME, not the agent's")
+	}
+	if err := os.WriteFile(config, []byte("model = \"bb\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.w.tick()
+	if r.panes.live[first.ID] {
+		t.Fatal("an edit to the agent's moved config.toml kept it")
+	}
 }

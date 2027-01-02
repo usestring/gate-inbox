@@ -75,6 +75,7 @@ func Compose(manager *hooks.Manager, toolName string, tool config.Tool, spec Spe
 		return Plan{}, err
 	}
 	in.CLI = CLIOf(command)
+	in.Env = ConfigEnv(command, env)
 	context := Context(spec, in)
 	if context == Unchecked {
 		return Plan{}, ErrUnchecked
@@ -87,6 +88,7 @@ func Compose(manager *hooks.Manager, toolName string, tool config.Tool, spec Spe
 			Fingerprint:    Fingerprint(toolName, tool, spec, command, env, context),
 			Context:        context,
 			CLI:            in.CLI,
+			ConfigEnv:      in.Env,
 			CreatedAt:      in.Now,
 		},
 		Tool:        tool,

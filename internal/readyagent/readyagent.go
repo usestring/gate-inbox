@@ -83,8 +83,11 @@ type Record struct {
 	// ended and started again rather than left for a launch to refuse.
 	Context string `json:"context"`
 	// CLI is the binary it runs, whose stamp the context carries.
-	CLI       string    `json:"cli,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	CLI string `json:"cli,omitempty"`
+	// ConfigEnv is where the agent's CLI read its configuration from
+	// (ContextInputs.Env), so the warmer checks the same files.
+	ConfigEnv map[string]string `json:"config_env,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
 	// claim is the claim file a launch won this record under (Claim),
 	// which Done removes; "" for a record no launch claimed.
 	claim string

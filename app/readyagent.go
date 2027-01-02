@@ -43,17 +43,18 @@ func startReadyAgents(dir string, cfg config.Config, st *store.Store, driver *tm
 		logging.Warn("could not end the ready agents an earlier board left", logging.Err(err))
 	}
 	w := &readyWarmer{
-		cfg:      cfg,
-		manager:  manager,
-		panes:    driver,
-		choice:   st.ReadyAgentChoice,
-		overlap:  func() bool { return !st.LaunchOverlapSince().IsZero() },
-		settings: st.LaunchSettings,
-		paneSize: st.PaneSize,
-		memory:   readMemory,
-		spare:    spareCPU,
-		now:      time.Now,
-		cooldown: map[string]time.Time{},
+		cfg:         cfg,
+		manager:     manager,
+		panes:       driver,
+		choice:      st.ReadyAgentChoice,
+		overlap:     func() bool { return !st.LaunchOverlapSince().IsZero() },
+		settings:    st.LaunchSettings,
+		sensitivity: func() string { return hibernateSensitivity(cfg, st.Setting) },
+		paneSize:    st.PaneSize,
+		memory:      readMemory,
+		spare:       spareCPU,
+		now:         time.Now,
+		cooldown:    map[string]time.Time{},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -82,8 +83,11 @@ type readyWarmer struct {
 	spare    func() bool
 	now      func() time.Time
 	// start is readyagent.Start, replaced in tests.
-	start    func(*hooks.Manager, readyagent.Panes, readyagent.Plan, int, int) error
-	cooldown map[string]time.Time
+	start func(*hooks.Manager, readyagent.Panes, readyagent.Plan, int, int) error
+	// sensitivity is hibernation's effective sensitivity, which sets where
+	// the sweep starts trimming and so the memory limit.
+	sensitivity func() string
+	cooldown    map[string]time.Time
 }
 
 func (w *readyWarmer) run(ctx context.Context) {
@@ -111,7 +115,7 @@ func (w *readyWarmer) tick() {
 	configDir := w.manager.ConfigDir()
 	readyagent.SweepStray(w.manager, w.panes, now)
 	enabled := readyagent.Enabled(w.cfg, w.choice())
-	limit := readyagent.MemoryLimit(w.cfg.ReadyAgent.MemoryLimit, sessioncmd.HibernateTrimStart(w.cfg.HibernateSensitivity))
+	limit := readyagent.MemoryLimit(w.cfg.ReadyAgent.MemoryLimit, sessioncmd.HibernateTrimStart(w.sensitivity()))
 	memoryOK := readyagent.MemoryAllows(w.memory(), limit)
 	for _, kind := range []string{readyagent.ToolClaude, readyagent.ToolCodex} {
 		spec, wanted := readyagent.Demand(configDir, kind, now)
@@ -139,6 +143,24 @@ func (w *readyWarmer) tick() {
 	}
 }
 
+// hibernateSensitivity is the sensitivity the board's hibernation sweep
+// uses: the stored Settings choice, else the config's. An unreadable
+// choice is taken as the strictest, so ready agents go before the sweep
+// could trim a real session.
+func hibernateSensitivity(cfg config.Config, setting func(string) (string, error)) string {
+	value, err := setting(hibernateSensitivitySetting)
+	if err != nil {
+		return "high"
+	}
+	if value == "" {
+		value = cfg.HibernateSensitivity
+	}
+	return sessioncmd.NormalizeHibernateSensitivity(value)
+}
+
+// hibernateSensitivitySetting is the Settings key the sweep reads.
+const hibernateSensitivitySetting = "hibernate_sensitivity"
+
 // reasonNotRunning is why a ready agent whose CLI exited is retired.
 const reasonNotRunning = "its agent is not running"
 
@@ -162,6 +184,10 @@ func (w *readyWarmer) retireReason(rec readyagent.Record, spec readyagent.Spec, 
 		return errSettingsUnread.Error()
 	}
 	in.CLI = rec.CLI
+	in.Env = rec.ConfigEnv
+	if in.Env == nil {
+		in.Env = map[string]string{}
+	}
 	if readyagent.Context(rec.Spec, in) != rec.Context {
 		return "what it started from changed"
 	}

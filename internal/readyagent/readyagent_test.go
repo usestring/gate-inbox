@@ -400,7 +400,7 @@ func TestContextChangesWithWhatAnAgentReads(t *testing.T) {
 	write(filepath.Join(gitDir, "refs", "heads", "main"), "aaaa\n")
 	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.Local)
 	spec := Spec{Kind: ToolClaude, Tool: "my-claude", Dir: work}
-	in := ContextInputs{ConfigDir: filepath.Join(root, "cfg"), Settings: map[string]string{"experimental_launch_overlap": "off", "pane_size": "80x24"}, Home: home, Now: now}
+	in := ContextInputs{ConfigDir: filepath.Join(root, "cfg"), Settings: map[string]string{"experimental_launch_overlap": "off", "pane_size": "80x24"}, Home: home, Now: now, Env: map[string]string{}}
 	base := Context(spec, in)
 	if Context(spec, in) != base {
 		t.Fatal("Context is not stable")
@@ -721,5 +721,102 @@ func TestAliveNeedsTheAgentNotJustItsPane(t *testing.T) {
 	}
 	if Alive(manager, panes, "up") {
 		t.Fatal("an agent whose CLI exited read as alive")
+	}
+}
+
+func TestContextReadsOnlyWhatAStartTakesFromClaudeState(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	work := filepath.Join(home, "repo")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, ".claude.json")
+	writeState := func(doc map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(doc)
+		if err := os.WriteFile(state, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := map[string]any{
+		"numStartups": 1,
+		"mcpServers":  map[string]any{"a": map[string]any{"command": "a"}},
+		"projects":    map[string]any{work: map[string]any{"allowedTools": []string{}, "lastCost": 1}},
+	}
+	writeState(doc)
+	spec := Spec{Kind: ToolClaude, Tool: "claude", Dir: work}
+	in := ContextInputs{ConfigDir: filepath.Join(root, "cfg"), Home: home, Now: time.Now(), Env: map[string]string{}}
+	base := Context(spec, in)
+
+	doc["numStartups"] = 2
+	doc["tipsHistory"] = map[string]any{"x": 3}
+	doc["projects"] = map[string]any{work: map[string]any{"allowedTools": []string{}, "lastCost": 2}}
+	writeState(doc)
+	if Context(spec, in) != base {
+		t.Fatal("churn Claude writes on every start changed the context")
+	}
+
+	edits := []struct {
+		name   string
+		mutate func()
+	}{
+		{"the user's MCP servers", func() { doc["mcpServers"] = map[string]any{"b": map[string]any{"command": "b"}} }},
+		{"the project's allowed tools", func() {
+			doc["projects"] = map[string]any{work: map[string]any{"allowedTools": []string{"Bash"}}}
+		}},
+		{"the project's MCP servers", func() {
+			doc["projects"] = map[string]any{work: map[string]any{"allowedTools": []string{"Bash"}, "mcpServers": map[string]any{"c": map[string]any{"command": "c"}}}}
+		}},
+	}
+	for _, edit := range edits {
+		edit.mutate()
+		writeState(doc)
+		got := Context(spec, in)
+		if got == base {
+			t.Errorf("an edit to %s left the context unchanged", edit.name)
+		}
+		base = got
+	}
+}
+
+func TestContextWatchesTheConfigFolderTheLaunchSets(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	work := filepath.Join(home, "repo")
+	moved := filepath.Join(root, "account")
+	for _, d := range []string{work, moved} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		kind, key, file string
+	}{
+		{ToolClaude, "CLAUDE_CONFIG_DIR", "settings.json"},
+		{ToolClaude, "CLAUDE_CONFIG_DIR", ".claude.json"},
+		{ToolCodex, "CODEX_HOME", "config.toml"},
+	} {
+		env := ConfigEnv("", map[string]string{tc.key: moved})
+		spec := Spec{Kind: tc.kind, Tool: tc.kind, Dir: work}
+		in := ContextInputs{ConfigDir: filepath.Join(root, "cfg"), Home: home, Now: time.Now(), Env: env}
+		base := Context(spec, in)
+		body := "a = 1\n"
+		if filepath.Ext(tc.file) == ".json" {
+			body = `{"mcpServers":{"x":{"command":"x"}}}`
+		}
+		if err := os.WriteFile(filepath.Join(moved, tc.file), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if Context(spec, in) == base {
+			t.Errorf("%s under a moved %s left the context unchanged", tc.file, tc.key)
+		}
+	}
+}
+
+func TestConfigEnvTakesALeadingAssignmentOverTheEnvironment(t *testing.T) {
+	got := ConfigEnv("CODEX_HOME='/b' exec codex --x CLAUDE_CONFIG_DIR=/no", map[string]string{"CODEX_HOME": "/a", "OTHER": "1"})
+	if len(got) != 1 || got["CODEX_HOME"] != "/b" {
+		t.Fatalf("ConfigEnv = %v, want only CODEX_HOME=/b", got)
 	}
 }

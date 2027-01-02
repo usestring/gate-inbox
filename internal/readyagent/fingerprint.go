@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/usestring/gate-inbox/internal/claudemcp"
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
 	"github.com/usestring/gate-inbox/internal/launch"
@@ -95,6 +96,46 @@ type ContextInputs struct {
 	Home string
 	// Now dates the context: an agent tells its model the day it started.
 	Now time.Time
+	// Env is where the launch's CLI looks for its own configuration
+	// (ConfigEnv); nil reads the board's environment.
+	Env map[string]string
+}
+
+// configEnvKeys move where Claude Code and Codex read their configuration.
+var configEnvKeys = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"}
+
+// ConfigEnv is the value of each configEnvKeys variable a launch composed
+// as command and env starts with: env's, overridden by an assignment
+// leading the command. A variable the launch leaves unset is absent.
+func ConfigEnv(command string, env map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, key := range configEnvKeys {
+		if value, ok := env[key]; ok {
+			out[key] = value
+		}
+	}
+	for _, word := range strings.Fields(command) {
+		word = strings.Trim(word, `'"`)
+		if word == "exec" || word == "env" {
+			continue
+		}
+		key, value, ok := strings.Cut(word, "=")
+		if !ok {
+			break
+		}
+		if slices.Contains(configEnvKeys, key) {
+			out[key] = strings.Trim(value, `'"`)
+		}
+	}
+	return out
+}
+
+func (in ContextInputs) lookup(key string) (string, bool) {
+	if in.Env == nil {
+		return os.LookupEnv(key)
+	}
+	value, ok := in.Env[key]
+	return value, ok
 }
 
 // Context digests what an agent reads from disk as it starts, beyond its
@@ -125,12 +166,19 @@ func Context(spec Spec, in ContextInputs) string {
 	}
 	line("exe", stamp(launch.Executable()))
 	line("cli", stamp(in.CLI))
-	for _, path := range watched(spec, in.Home) {
+	for _, path := range watched(spec, in.Home, in.lookup) {
 		digest, ok := treeStamp(path)
 		if !ok {
 			return Unchecked
 		}
 		line("file", path, digest)
+	}
+	if spec.Kind == ToolClaude {
+		state, err := claudemcp.State(in.Home, spec.Dir, in.lookup)
+		if err != nil {
+			return Unchecked
+		}
+		line("claude-state", state)
 	}
 	gitDir := findGitDir(spec.Dir)
 	if gitDir != "" {
@@ -150,7 +198,7 @@ func Context(spec Spec, in ContextInputs) string {
 // watched is the files and directories a CLI reads as it starts, in a fixed
 // order. Directories are stamped too: adding or removing an entry in one
 // changes its modification time.
-func watched(spec Spec, home string) []string {
+func watched(spec Spec, home string, lookup func(string) (string, bool)) []string {
 	var paths []string
 	add := func(base string, names ...string) {
 		for _, name := range names {
@@ -159,7 +207,8 @@ func watched(spec Spec, home string) []string {
 	}
 	switch spec.Kind {
 	case ToolClaude:
-		add(filepath.Join(home, ".claude"), "settings.json", "settings.local.json", "CLAUDE.md",
+		claudeHome, _ := claudemcp.Paths(home, lookup)
+		add(claudeHome, "settings.json", "settings.local.json", "CLAUDE.md",
 			"agents", "commands", "skills", "output-styles", "rules", filepath.Join("plugins", "installed_plugins.json"))
 		add("/Library/Application Support/ClaudeCode", "managed-settings.json", "managed-settings.d", "managed-mcp.json")
 		add("/etc/claude-code", "managed-settings.json", "managed-mcp.json")
@@ -170,8 +219,8 @@ func watched(spec Spec, home string) []string {
 				filepath.Join(".claude", "skills"), filepath.Join(".claude", "rules"))
 		}
 	case ToolCodex:
-		codexHome := os.Getenv("CODEX_HOME")
-		if codexHome == "" {
+		codexHome, _ := lookup("CODEX_HOME")
+		if strings.TrimSpace(codexHome) == "" {
 			codexHome = filepath.Join(home, ".codex")
 		}
 		add(codexHome, "config.toml", "AGENTS.md", "AGENTS.override.md", "skills", "prompts", "hooks.json", "rules")

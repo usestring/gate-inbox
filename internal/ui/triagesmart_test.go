@@ -185,14 +185,15 @@ func TestSmartTriageDrainsInRailOrder(t *testing.T) {
 		smartSess("calm", status.Idle, 2*time.Hour),
 		smartSess("grinder", status.Working, time.Hour),
 	)
-	// The operator's tier leads even an error.
-	want := []string{"high", "q-fresh", "q-old", "done-aged", "calm"}
-	assertRail(t, m, "high", "q-fresh", "q-old", "done-aged", "calm", "grinder")
+	// A raised error still falls back behind all live work, the working row
+	// included, and the drain hands it over last.
+	want := []string{"q-fresh", "q-old", "done-aged", "calm", "high"}
+	assertRail(t, m, "q-fresh", "q-old", "done-aged", "calm", "grinder", "high")
 	if got := drainOrder(m); !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want the rail's order %v", got, want)
 	}
 	// A hop from the middle of the queue still hands over its head.
-	if i, ok := m.nextTriageInput("calm", nil); !ok || m.rows[i].sess.Name != "high" {
+	if i, ok := m.nextTriageInput("calm", nil); !ok || m.rows[i].sess.Name != "q-fresh" {
 		t.Fatalf("hop from calm landed on row %d, want the head of the queue", i)
 	}
 }
@@ -324,7 +325,9 @@ func TestSmartTriageDeadlineNeverJumpsAQuestion(t *testing.T) {
 }
 
 // Smart triage off breaks priority ties by state and then age. A seen
-// finish ranks as idle, matching the status shown on the rail.
+// finish ranks as idle, matching the status shown on the rail. The errored
+// row falls back under the working one on the rail, and the drain still
+// hands it over.
 func TestSmartTriageOffKeepsTheStrictOrder(t *testing.T) {
 	urgent := smartSess("urgent-done", status.Finished, time.Minute)
 	urgent.Priority = priority.Urgent
@@ -346,7 +349,7 @@ func TestSmartTriageOffKeepsTheStrictOrder(t *testing.T) {
 	m := smartFleet(t, fleet...)
 	m.smartTriage = false
 	m.rebuildRows()
-	want := []string{"urgent-done", "q-old", "q-fresh", "done-aged", "calm", "seen", "broke", "lead"}
+	want := []string{"urgent-done", "q-old", "q-fresh", "done-aged", "calm", "seen", "lead", "broke"}
 	assertRail(t, m, want...)
 	if got, want := drainOrder(m), slices.DeleteFunc(slices.Clone(want), func(n string) bool { return n == "lead" || n == "kid" }); !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)

@@ -40,7 +40,7 @@ func TestPriorityLiftsAheadOfLowerTiers(t *testing.T) {
 	loadStoredRows(t, m)
 	pressKey(t, m, key("ctrl+i"))
 
-	want := []string{"reviewme", "napping", "old-block", "new-block", "crashed", "grinder", "booting", "gone"}
+	want := []string{"reviewme", "napping", "old-block", "new-block", "grinder", "booting", "crashed", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}
@@ -53,7 +53,8 @@ func TestPriorityLiftsAheadOfLowerTiers(t *testing.T) {
 
 // A group's tier covers its subtree, so every session filed under it that
 // needs a person goes first, and a session moved out of the group sheds it
-// with the group.
+// with the group. An errored session in it still falls back behind all live
+// work, the untiered working and starting rows included.
 func TestGroupPriorityCoversTheSubtree(t *testing.T) {
 	m := buildModel(t)
 	m.smartTriage = false // the strict order; smart triage has triagesmart_test.go
@@ -64,14 +65,15 @@ func TestGroupPriorityCoversTheSubtree(t *testing.T) {
 	loadStoredRows(t, m)
 	pressKey(t, m, key("ctrl+i"))
 
-	want := []string{"new-block", "crashed", "old-block", "reviewme", "napping", "grinder", "booting", "gone"}
+	want := []string{"new-block", "old-block", "reviewme", "napping", "grinder", "booting", "crashed", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}
 }
 
-// The operator's tier leads the state: a raised failed turn goes ahead of
-// untiered work that can move forward, and behind the rest of its own tier.
+// The operator's tier leads the state, except for a failed turn: raised, it
+// still falls back behind the untiered work that can move forward, and the
+// drain still hands it over once that work is done.
 func TestTriageDrainHandsOverPriorityFirst(t *testing.T) {
 	m := buildModel(t)
 	m.smartTriage = false // the strict order; smart triage has triagesmart_test.go
@@ -96,7 +98,7 @@ func TestTriageDrainHandsOverPriorityFirst(t *testing.T) {
 		}
 	}
 	m.rebuildRows()
-	for _, want := range []string{"spare", "broke", "done", "rest"} {
+	for _, want := range []string{"spare", "done", "rest", "broke"} {
 		updated, _ := m.handleFocusKey(handOver())
 		m = updated.(*Model)
 		if m.mode != modeFocus {
@@ -161,11 +163,10 @@ func TestTiersOrderTheQueue(t *testing.T) {
 	loadStoredRows(t, m)
 	pressKey(t, m, key("ctrl+i"))
 
-	// The tier leads the state, so the failed turn (urgent, clamped to the
-	// scale's top) goes with the other raised rows, after the ones that can
-	// move. A high working session still waits below an untiered idle one
-	// and a low question: working is the bottom of the queue.
-	want := []string{"new-block", "reviewme", "crashed", "napping", "old-block", "grinder", "booting", "gone"}
+	// The tier leads the state, but not for a failed turn: urgent as it is,
+	// it falls back behind all live work. A high working session still waits
+	// below an untiered idle one and a low question.
+	want := []string{"new-block", "reviewme", "napping", "old-block", "grinder", "booting", "crashed", "gone"}
 	if got := sessionNames(m); !slices.Equal(got, want) {
 		t.Fatalf("triage order = %v want %v", got, want)
 	}
@@ -458,10 +459,11 @@ func TestBackgroundTurnsRankLastInSmartTriage(t *testing.T) {
 	}
 }
 
-// A credit error waits behind the waiting and finished work of its own tier.
-// An assigned tier still lifts it over every lower tier: the operator's tier
-// outranks the errored state.
-func TestCreditErrorCannotJumpWaitingOrFinishedWorkOfItsTier(t *testing.T) {
+// A credit error waits behind all live unmuted work, whatever the tiers: an
+// urgent error goes after low-tier waiting and finished work, and no deadline
+// lifts it. Errors still rank among themselves by tier, and ahead of a muted
+// row.
+func TestCreditErrorCannotJumpWaitingOrFinishedWork(t *testing.T) {
 	for _, smart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("smart=%t", smart), func(t *testing.T) {
 			m := buildModel(t)
@@ -479,7 +481,7 @@ func TestCreditErrorCannotJumpWaitingOrFinishedWorkOfItsTier(t *testing.T) {
 			for _, sess := range sessions {
 				got = append(got, sess.ID)
 			}
-			want := []string{"urgent-error", "waiting", "finished", "low-error", "muted"}
+			want := []string{"waiting", "finished", "urgent-error", "low-error", "muted"}
 			if !slices.Equal(got, want) {
 				t.Fatalf("queue = %v, want %v", got, want)
 			}

@@ -312,6 +312,13 @@ func TestTriageWarmsASleeperBeforeItIsNext(t *testing.T) {
 	for _, name := range []string{"current", "ready-one", "ready-two", "ready-three", "ready-four"} {
 		createSession(t, m, name, t.TempDir(), "")
 	}
+	// The awake handoffs rest at a prompt. Left as whatever their panes read,
+	// they can come up errored, which falls back behind the sleepers.
+	for i := range m.sessions {
+		if name := m.sessions[i].Name; name == "current" || strings.HasPrefix(name, "ready-") {
+			m.sessions[i].Status = status.Idle
+		}
+	}
 	for i := range 15 {
 		m.sessions = append(m.sessions, store.Session{
 			ID: fmt.Sprintf("busy-%d", i), Tool: "claude", Status: status.Working,

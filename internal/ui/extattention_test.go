@@ -10,13 +10,15 @@ import (
 )
 
 // A session an extension ranks blocked sorts after the one waiting on a
-// question and before the errored one, whatever its own status says, and
-// goes back to its status's place once the claim is cleared.
-func TestAnExtensionRanksASessionBetweenWaitingAndErrored(t *testing.T) {
+// question and before the finished one, whatever its own status says, and
+// goes back to its status's place once the claim is cleared. The errored
+// session stays last throughout: a rank on another row never lifts it.
+func TestAnExtensionRanksASessionBetweenWaitingAndFinished(t *testing.T) {
 	m, bridge := rowMarksModel(t)
 	order := func() string {
 		sessions := []store.Session{
 			childSess("err", "errored", "research", "", status.Errored, 3*time.Hour),
+			childSess("done", "finished", "research", "", status.Finished, 4*time.Hour),
 			childSess("run", "running", "research", "", status.Working, 2*time.Hour),
 			childSess("ask", "asking", "research", "", status.Waiting, time.Minute),
 		}
@@ -27,19 +29,19 @@ func TestAnExtensionRanksASessionBetweenWaitingAndErrored(t *testing.T) {
 		}
 		return joined(ids)
 	}
-	if got := order(); got != "ask,err,run" {
-		t.Fatalf("triage order = %s before any claim, want the working session last", got)
+	if got := order(); got != "ask,done,run,err" {
+		t.Fatalf("triage order = %s before any claim, want the working session under the finished one and the errored one last", got)
 	}
 	bridge.Attention("batch", "run", Attention{NeedsPerson: true, Rank: AttentionBlocked})
 	m.Update(extensionBadgesMsg{})
-	if got := order(); got != "ask,run,err" {
-		t.Fatalf("triage order = %s, want the blocked session between waiting and errored", got)
+	if got := order(); got != "ask,run,done,err" {
+		t.Fatalf("triage order = %s, want the blocked session between waiting and finished", got)
 	}
 	// A rank alone does not make a working session walkable.
 	bridge.Attention("batch", "run", Attention{Rank: AttentionBlocked})
 	m.Update(extensionBadgesMsg{})
-	if got := order(); got != "ask,err,run" {
-		t.Fatalf("triage order = %s, want the working session back under the errored one without a NeedsPerson claim", got)
+	if got := order(); got != "ask,done,run,err" {
+		t.Fatalf("triage order = %s, want the working session back under the finished one without a NeedsPerson claim", got)
 	}
 	bridge.Attention("batch", "run", Attention{})
 	m.Update(extensionBadgesMsg{})

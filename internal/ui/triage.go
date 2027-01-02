@@ -13,11 +13,10 @@ import (
 
 // triageTiers ranks statuses by how badly a human is needed, best first.
 // waiting outranks everything because a waiting agent is stalled on an
-// answer this second; errored sits behind other unmuted rows because
-// the error has already happened and blocks no turn, so a finished or idle
-// session is handed over before it; working sits below other resting states
-// because the one thing triage must never do is walk somebody into a
-// session that is mid-turn.
+// answer this second; working sits below other resting states because the
+// one thing triage must never do is walk somebody into a session that is
+// mid-turn.
+// Errored rows rank here only against each other; see triageKey.fallback.
 //
 // A background turn can leave an answer ready to read while a shell runs, so
 // the drain still hands it over, after everything else of its priority. See
@@ -298,9 +297,10 @@ func (m *Model) backgroundTurnNews(sess store.Session) bool {
 // first row it can, so the two cannot disagree. See nextTriageInput.
 //
 // The operator's tier sets the order before anything else a row can be
-// handed over for: status, error, deadline or recency. Inside a tier, errored
-// rows follow other unmuted rows so a failed turn cannot displace work that
-// can move forward.
+// handed over for: status, deadline or recency. An errored row is the one
+// exception: it falls back behind all live unmuted work whatever its tier, so
+// a failed turn cannot displace work that can move forward. See
+// triageKey.fallback.
 
 // LastStatusAt is when the session entered the state it is in, which is
 // exactly how long it has been waiting; the two fields under it only keep
@@ -317,14 +317,14 @@ func (m *Model) triageLess(a, b store.Session) bool {
 // came before the age in a strict tier: an extension setting one is saying
 // the session cannot wait its turn. It orders sessions of one state only: it
 // cannot jump a higher priority tier, put a finish ahead of a question, or
-// put an errored session ahead of other work. The cache warden publishes a
+// lift an errored session out of its fallback. The cache warden publishes a
 // deadline for every warm session, so a deadline that outranked the state
 // put every session touched in the last hour ahead of every question.
 func (m *Model) triageBefore(ka, kb triageKey, a, b store.Session, now time.Time) bool {
 	oldest := m.triageOrder == triageOrderOldest
 	if !oldest &&
 		ka.deferred == kb.deferred &&
-		ka.errored == kb.errored && ka.band == triageBandScored && kb.band == triageBandScored &&
+		ka.fallback == kb.fallback && ka.band == triageBandScored && kb.band == triageBandScored &&
 		ka.priority == kb.priority && ka.tier == kb.tier {
 		if before, differ := m.deadlineBefore(a.ID, b.ID, now); differ {
 			return before
@@ -338,6 +338,31 @@ func (m *Model) triageBefore(ka, kb triageKey, a, b store.Session, now time.Time
 	}
 	return m.triageLessWithin(a, b, now)
 }
+
+// triageFallback is triageKey.fallback, first to last.
+type triageFallback uint8
+
+// fallbackRank is the first thing after muting that orders two rows: live
+// work, errors, then the same two for rows skipped this pass, then dead rows.
+// A skip outranks the error fallback for a row the drain can hand over, or
+// two skipped rows would hand over to each other for ever and the drain
+// would never reach an error. Being one value keeps the order transitive.
+func (k triageKey) fallbackRank() uint8 {
+	if k.fallback == triageFallbackDead {
+		return 4
+	}
+	rank := uint8(k.fallback)
+	if k.deferred > 0 && k.band != triageBandRest {
+		rank += 2
+	}
+	return rank
+}
+
+const (
+	triageLive triageFallback = iota
+	triageFallbackErrored
+	triageFallbackDead
+)
 
 // The bands of the triage order, first to last.
 const (
@@ -359,14 +384,18 @@ const (
 type triageKey struct {
 	band, priority, tier int
 	deferred             int
-	errored              bool
+	// fallback puts errored rows after all live unmuted work, working ones
+	// included, and before dead rows, whatever the tier. It moves only the
+	// rank: the drain still walks past working rows and hands an errored one
+	// over when it is walkable. See fallbackRank.
+	fallback triageFallback
 	// hibernating is a session hibernate stopped. It sorts after every other
-	// row at rest, errored ones included: handing it over relaunches it. Only a
-	// row with a shell still running comes later. See shellRunning.
+	// live row at rest: handing it over relaunches it. Only a row with a shell
+	// still running comes later. See shellRunning.
 	hibernating bool
 	// shellRunning is a turn that ended with a shell or task still running. It
-	// sorts after every other row of its priority the drain can hand over,
-	// hibernating ones included: the session carries on by itself when the
+	// sorts after every other live row of its priority the drain can hand
+	// over, hibernating ones included: the session carries on by itself when the
 	// shell exits, and the resting rows wait on the operator. A row an
 	// extension says needs a person is not held back by it.
 	shellRunning bool
@@ -382,18 +411,22 @@ func (k triageKey) before(o triageKey) bool {
 	if muted, oMuted := k.band == triageBandMuted, o.band == triageBandMuted; muted != oMuted {
 		return oMuted
 	}
-	// A row the drain cannot hand over -- working, starting, dead -- sorts
-	// under every row it can, errored and hibernating ones included. Working
-	// is the lowest thing on the queue: the rail reads top down as what to do
-	// next, and a block of busy sessions above the work waiting on the
-	// operator is a queue that reads as if nothing were.
+	if kr, or := k.fallbackRank(), o.fallbackRank(); kr != or {
+		return kr < or
+	}
+	// Among live rows, one the drain cannot hand over -- working, starting,
+	// delegating -- sorts under every row it can, hibernating ones included.
+	// The rail reads top down as what to do next, and a block of busy
+	// sessions above the work waiting on the operator is a queue that reads
+	// as if nothing were.
 	if rest, oRest := k.band == triageBandRest, o.band == triageBandRest; rest != oRest {
 		return oRest
 	}
 	// A pass deferral is the operator saying "not now", so a deferred row
 	// waits behind all work not deferred, whatever its tier. Were it to hold
 	// only inside its tier, two skipped urgent rows would hand over to each
-	// other for ever and the drain would never reach the tiers below.
+	// other for ever and the drain would never reach the tiers below. For a
+	// row the drain can hand over, fallbackRank has already split on it.
 	if kd, od := k.deferred > 0, o.deferred > 0; kd != od {
 		return od
 	}
@@ -412,9 +445,6 @@ func (k triageKey) before(o triageKey) bool {
 	if k.hibernating != o.hibernating {
 		return !k.hibernating
 	}
-	if k.errored != o.errored {
-		return !k.errored
-	}
 	if k.band != o.band {
 		return k.band < o.band
 	}
@@ -431,20 +461,28 @@ func (k triageKey) before(o triageKey) bool {
 // after every unmuted row: it stays on the triage rail reading "muted", but
 // the drain walks past it, so it must never order the queue.
 func (m *Model) triageKeyOf(sess store.Session, now time.Time) triageKey {
+	state := m.triageStateOf(sess)
 	key := triageKey{
 		band: triageBandRest, priority: m.tierOf(sess).Rank(),
-		deferred: slices.Index(m.triageDeferred, sess.ID) + 1,
-		tier:     m.triageRankOf(sess), errored: m.triageStateOf(sess) == status.Errored,
-		hibernating: m.triageStateOf(sess) == status.Hibernating,
+		deferred:    slices.Index(m.triageDeferred, sess.ID) + 1,
+		tier:        triageRank(state),
+		hibernating: state == status.Hibernating,
 	}
 	key.pastBackground = key.tier > triageRank(status.Background)
 	if sess.Muted {
 		key.band = triageBandMuted
 		return key
 	}
-	if m.triageWalkable(sess) {
+	walkable := m.triageWalkable(sess)
+	switch {
+	case state == status.Errored:
+		key.fallback = triageFallbackErrored
+	case state == status.Dead && !walkable:
+		key.fallback = triageFallbackDead
+	}
+	if walkable {
 		key.band = triageBandWalkable
-		key.shellRunning = m.triageStateOf(sess) == status.Background && !m.extAttention[sess.ID].NeedsPerson
+		key.shellRunning = state == status.Background && !m.extAttention[sess.ID].NeedsPerson
 		if m.triageOrder == triageOrderOldest {
 			key.band, key.tier, key.score = triageBandScored, 0, -triageScore(sess)
 		} else if m.smartTriage {

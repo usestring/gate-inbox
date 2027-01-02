@@ -84,9 +84,10 @@ func TestATieredReviewGoesAheadOfEverySessionBelowItsTier(t *testing.T) {
 	m.triageDeferred = []string{"idle"}
 	m.rebuildRows()
 
-	// The tier leads the type and the state; a pass deferral still holds
-	// inside the tier, and the working row never comes up.
-	if got, want := reviewDrain(m), []string{"#1", "asking", "done", "crashed", "asleep", "idle"}; !slices.Equal(got, want) {
+	// The tier leads the type and the state; the working row never comes
+	// up, the errored one falls back behind live work, and the row skipped
+	// this pass waits behind the error.
+	if got, want := reviewDrain(m), []string{"#1", "asking", "done", "asleep", "crashed", "idle"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
 	}
 }
@@ -101,9 +102,10 @@ func TestAnAssignedTierLeadsTheStateAcrossSessions(t *testing.T) {
 	low.Priority = priority.Low
 	m := smartFleet(t, smartSess("asking", status.Waiting, time.Minute), idle, broken, busy, low)
 	m.rebuildRows()
-	// An urgent error comes before an untiered question, but a working row,
-	// however urgent, is never handed over; a low tier still sorts last.
-	if got, want := reviewDrain(m), []string{"urgent-crashed", "asking", "idle", "low-asking"}; !slices.Equal(got, want) {
+	// A working row, however urgent, is never handed over; a low tier sorts
+	// after the rest, and an urgent error falls back behind all of it but is
+	// still handed over.
+	if got, want := reviewDrain(m), []string{"asking", "idle", "low-asking", "urgent-crashed"}; !slices.Equal(got, want) {
 		t.Fatalf("drain = %v, want %v", got, want)
 	}
 }

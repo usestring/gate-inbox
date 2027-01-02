@@ -121,8 +121,9 @@ func (w *readyWarmer) tick() {
 			if reason == "" {
 				continue
 			}
-			logging.Info("ending a ready agent", "tool", rec.Spec.Tool, "session", rec.ID, "reason", reason)
-			readyagent.Discard(w.manager, w.panes, rec)
+			if readyagent.Retire(w.manager, w.panes, rec, now) {
+				logging.Info("ended a ready agent", "tool", rec.Spec.Tool, "session", rec.ID, "reason", reason)
+			}
 		}
 		if !enabled || !memoryOK || !wanted || now.Before(w.cooldown[kind]) || !w.spare() {
 			continue

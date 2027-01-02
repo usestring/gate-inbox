@@ -126,8 +126,24 @@ func Start(manager *hooks.Manager, panes Panes, plan Plan, width, height int) er
 	return nil
 }
 
+// Retire ends the ready agent rec, which the caller read from its record
+// without claiming it, and reports whether it did. It takes the record by
+// the same rename a launch claims with, so an agent a launch claimed since
+// the read is left to that launch, pane and session files alike.
+func Retire(manager *hooks.Manager, panes Panes, rec Record, now time.Time) bool {
+	won, ok := claim(manager.ConfigDir(), rec.Spec.Kind, rec.ID, now)
+	if !ok {
+		return false
+	}
+	// won is what the rename took, the agent this caller now owns, even if
+	// the record was replaced since rec was read.
+	Discard(manager, panes, won)
+	return true
+}
+
 // Discard ends a ready agent nothing will take and removes everything it
-// left: its pane, its record or claim, and its session files.
+// left: its pane, its record or claim, and its session files. The caller
+// must own it: a claim it won, or a start whose record was never saved.
 func Discard(manager *hooks.Manager, panes Panes, rec Record) {
 	Forget(manager.ConfigDir(), rec.Spec.Kind, rec.ID)
 	_ = panes.KillReady(rec.ID)

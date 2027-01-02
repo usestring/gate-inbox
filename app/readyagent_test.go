@@ -2,11 +2,15 @@ package app
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/usestring/gate-inbox/internal/config"
 	"github.com/usestring/gate-inbox/internal/hooks"
+	"github.com/usestring/gate-inbox/internal/keyconfine"
 	"github.com/usestring/gate-inbox/internal/readyagent"
 )
 
@@ -40,6 +44,16 @@ type warmerRig struct {
 
 func newWarmerRig(t *testing.T) *warmerRig {
 	t.Helper()
+	// A launch is composed only for an installed CLI, and CI has no Codex.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if runtime.GOOS == "linux" {
+		// Nothing here runs the command, so bubblewrap need not be installed.
+		t.Cleanup(keyconfine.UseForTests(keyconfine.Bubblewrap, nil))
+	}
 	r := &warmerRig{
 		panes:  &warmerPanes{live: map[string]bool{}},
 		dir:    t.TempDir(),

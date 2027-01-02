@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,7 +125,7 @@ func Context(spec Spec, in ContextInputs) string {
 	line("exe", stamp(launch.Executable()))
 	line("cli", stamp(in.CLI))
 	for _, path := range watched(spec, in.Home) {
-		line("file", path, stamp(path))
+		line("file", path, treeStamp(path))
 	}
 	gitDir := findGitDir(spec.Dir)
 	if gitDir != "" {
@@ -231,6 +232,45 @@ func stamp(path string) string {
 		return "absent"
 	}
 	return fmt.Sprintf("%d:%d:%s", info.Size(), info.ModTime().UnixNano(), info.Mode())
+}
+
+// treeMaxEntries and treeMaxDepth bound treeStamp's walk, so a huge skills
+// tree costs a fixed amount on every warmer pass. Past them the entries go
+// unchecked.
+const (
+	treeMaxEntries = 4000
+	treeMaxDepth   = 6
+)
+
+// treeStamp is stamp for a file, and for a directory the stamp of every
+// entry under it, so editing a file inside one counts as a change: a
+// directory's own time moves only when an entry is added or removed.
+func treeStamp(root string) string {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return stamp(root)
+	}
+	h := sha256.New()
+	entries := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			fmt.Fprintf(h, "%s\x00unreadable\n", path)
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() && rel != "." && strings.Count(rel, string(filepath.Separator)) >= treeMaxDepth {
+			return filepath.SkipDir
+		}
+		entries++
+		if entries > treeMaxEntries {
+			fmt.Fprintln(h, "truncated")
+			return filepath.SkipAll
+		}
+		// stamp follows a symlinked skill to what it points at.
+		fmt.Fprintf(h, "%s\x00%s\n", rel, stamp(path))
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // fileDigest hashes a small file's bytes.

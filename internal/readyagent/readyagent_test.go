@@ -421,6 +421,24 @@ func TestContextChangesWithWhatAnAgentReads(t *testing.T) {
 	check("a project .mcp.json", func() { write(filepath.Join(work, ".mcp.json"), "{}") })
 	check("the checked-out commit", func() { write(filepath.Join(gitDir, "refs", "heads", "main"), "bbbb\n") })
 	check("the index", func() { write(filepath.Join(gitDir, "index"), "i") })
+	skill := filepath.Join(work, ".claude", "skills", "deploy", "SKILL.md")
+	check("a new project skill", func() {
+		_ = os.MkdirAll(filepath.Dir(skill), 0o755)
+		write(skill, "one")
+	})
+	check("an edit inside an existing skill", func() {
+		// Same size, so only the file's time tells; the directories above
+		// it keep theirs.
+		write(skill, "two")
+		later := time.Now().Add(time.Hour)
+		_ = os.Chtimes(skill, later, later)
+	})
+	rule := filepath.Join(home, ".claude", "rules", "style.md")
+	check("a user rule", func() {
+		_ = os.MkdirAll(filepath.Dir(rule), 0o755)
+		write(rule, "a")
+	})
+	check("an edit to a user rule", func() { write(rule, "ab") })
 	check("an experiment", func() { in.Settings = map[string]string{"experimental_launch_overlap": "on", "pane_size": "80x24"} })
 	check("the account routing", func() {
 		in.Settings = map[string]string{"experimental_launch_overlap": "on", "account_routing": "auto", "pane_size": "80x24"}
@@ -589,5 +607,57 @@ func TestSweepStrayKeepsRecordedAndClaimed(t *testing.T) {
 	ids, _ = panes.ReadyIDs()
 	if !slices.Equal(ids, []string{"kept"}) {
 		t.Fatalf("after grace panes = %v, want kept", ids)
+	}
+}
+
+func TestRetireLeavesAnAgentALaunchClaimedFirst(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	panes := newFakePanes()
+	now := time.Now()
+	rec := testRecord(ToolCodex, "abcd1234", now)
+	panes.live[rec.ID] = true
+	if err := Save(manager.ConfigDir(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(manager.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hookFile := filepath.Join(manager.Dir(), rec.ID+".status")
+	if err := os.WriteFile(hookFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The warmer has read the record and decided to end it; a launch
+	// claims it before the warmer acts.
+	peeked, _ := Peek(manager.ConfigDir(), ToolCodex)
+	claimed, ok := Claim(manager.ConfigDir(), ToolCodex, now)
+	if !ok {
+		t.Fatal("launch claim failed")
+	}
+	if Retire(manager, panes, peeked, now) {
+		t.Fatal("Retire ended an agent a launch had claimed")
+	}
+	if !panes.ReadyExists(rec.ID) {
+		t.Fatal("Retire killed the claimed pane")
+	}
+	if _, err := os.Stat(hookFile); err != nil {
+		t.Fatalf("Retire removed the claimed session's hook files: %v", err)
+	}
+	if !Claiming(manager.ConfigDir(), rec.ID, now) {
+		t.Fatal("Retire dropped the launch's claim")
+	}
+	Done(claimed)
+
+	// Unclaimed, Retire ends it and everything it left.
+	if err := Save(manager.ConfigDir(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if !Retire(manager, panes, rec, now) {
+		t.Fatal("Retire did not end an unclaimed agent")
+	}
+	if panes.ReadyExists(rec.ID) || Recorded(manager.ConfigDir(), rec.ID) || Claiming(manager.ConfigDir(), rec.ID, now) {
+		t.Fatal("Retire left the pane, record or claim")
+	}
+	if _, err := os.Stat(hookFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Retire left the hook files: %v", err)
 	}
 }

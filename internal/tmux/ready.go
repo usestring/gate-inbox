@@ -50,19 +50,22 @@ func (d *Driver) ClaimReady(id string) error {
 }
 
 // KillReady ends id's ready pane, if it is still there, and its launch
-// script. An id a launch already claimed is a managed session and is left
-// alone.
-func (d *Driver) KillReady(id string) error {
-	if !d.ReadyExists(id) {
-		os.Remove(d.launchScriptPath(id))
-		return nil
+// script, and reports whether it ended one. An id a launch already claimed
+// is a managed session and is left alone. tmux renames and kills a session
+// by name in one step each, so ended proves no launch took the pane: only
+// then is what it left the caller's to remove.
+func (d *Driver) KillReady(id string) (ended bool, err error) {
+	if _, err := d.run("kill-session", "-t", "="+readyName(id)); err != nil {
+		if d.ReadyExists(id) {
+			return false, err
+		}
+		if !d.Exists(id) {
+			os.Remove(d.launchScriptPath(id))
+		}
+		return false, nil
 	}
-	_, err := d.run("kill-session", "-t", "="+readyName(id))
-	if err == nil || !d.ReadyExists(id) {
-		os.Remove(d.launchScriptPath(id))
-		return nil
-	}
-	return err
+	os.Remove(d.launchScriptPath(id))
+	return true, nil
 }
 
 // ReadyExists reports whether id's ready pane is running.

@@ -62,11 +62,16 @@ func (m *Model) launchReady(rec readyagent.Record, tool config.Tool, in readyLau
 	}
 	sess := in.row(plan)
 	sess.ID = rec.ID
+	// The agent started with the ready pane, before this row: capture and
+	// revive look for its conversation from then (Session.LaunchTime).
+	sess.AgentLaunchedAt = rec.CreatedAt
 	err = m.launchSession(sess, tool, plan.Command, in.form, &rec)
 	switch {
-	case err == nil:
+	// A launch can fail after the pane became the session, as on its label:
+	// the session is then live and its files are its own.
+	case err == nil || m.tmux.Exists(rec.ID):
 		taken = true
-		return true, nil
+		return true, err
 	case errors.Is(err, errReadyRefused):
 		logging.Info("ready agent not taken; launching cold", "session", rec.ID, "reason", err.Error())
 		return false, nil
@@ -113,7 +118,7 @@ func readyMatch(cfg config.Config, manager *hooks.Manager, st *store.Store, driv
 	if readyagent.Fingerprint(sess.Tool, tool, spec, command, env, context) != rec.Fingerprint {
 		return false
 	}
-	return driver.ReadyExists(rec.ID)
+	return readyagent.Alive(manager, driver, rec.ID)
 }
 
 // touchReadyDemand records a launch from the New Session card of a CLI a ready agent can

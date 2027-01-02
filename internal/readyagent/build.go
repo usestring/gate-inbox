@@ -98,7 +98,7 @@ func Compose(manager *hooks.Manager, toolName string, tool config.Tool, spec Spe
 // Panes is the part of the tmux driver a ready agent's life needs.
 type Panes interface {
 	CreateReady(id, cwd, command string, env map[string]string, width, height int) error
-	KillReady(id string) error
+	KillReady(id string) (ended bool, err error)
 	ReadyExists(id string) bool
 	ReadyIDs() ([]string, error)
 }
@@ -150,7 +150,7 @@ func Retire(manager *hooks.Manager, panes Panes, rec Record, now time.Time) bool
 // must own it: a claim it won, or a start whose record was never saved.
 func Discard(manager *hooks.Manager, panes Panes, rec Record) {
 	Forget(manager.ConfigDir(), rec.Spec.Kind, rec.ID)
-	_ = panes.KillReady(rec.ID)
+	_, _ = panes.KillReady(rec.ID)
 	removeFiles(manager, rec.ID)
 	Done(rec)
 }
@@ -161,18 +161,19 @@ func removeFiles(manager *hooks.Manager, id string) {
 }
 
 // Cleanup ends every ready agent on the board's server and forgets every
-// record: what a board does as it starts, when none of them can be one it
-// is about to hand out. Each pane's files go with it.
-func Cleanup(manager *hooks.Manager, panes Panes) error {
-	ids, err := panes.ReadyIDs()
-	for _, id := range ids {
-		_ = panes.KillReady(id)
-		removeFiles(manager, id)
-	}
+// record: what a board does as it starts and as it closes, when none of
+// them can be one it is about to hand out. Each goes only by proof it was
+// never taken: its record won by a claim, or its pane ended under the ready
+// name. A launch racing the close keeps what it took.
+func Cleanup(manager *hooks.Manager, panes Panes, now time.Time) error {
 	for _, kind := range []string{ToolClaude, ToolCodex} {
 		if rec, ok := Peek(manager.ConfigDir(), kind); ok {
-			removeFiles(manager, rec.ID)
+			Retire(manager, panes, rec, now)
 		}
+	}
+	ids, err := panes.ReadyIDs()
+	for _, id := range ids {
+		endStray(manager, panes, id)
 	}
 	if resetErr := Reset(manager.ConfigDir()); err == nil {
 		err = resetErr
@@ -192,9 +193,28 @@ func SweepStray(manager *hooks.Manager, panes Panes, now time.Time) {
 		if Recorded(manager.ConfigDir(), id) || Claiming(manager.ConfigDir(), id, now) {
 			continue
 		}
-		_ = panes.KillReady(id)
+		endStray(manager, panes, id)
+	}
+}
+
+// endStray ends the ready pane id and removes its files, but only when the
+// kill found it still under the ready name. ids came from a listing that may
+// be stale: a launch can have claimed, renamed and finished with the pane
+// since, and its files are then a live session's.
+func endStray(manager *hooks.Manager, panes Panes, id string) {
+	if ended, err := panes.KillReady(id); err == nil && ended {
 		removeFiles(manager, id)
 	}
+}
+
+// Alive reports whether rec's agent is still running in its ready pane. The
+// pane outlives the CLI: its launch script drops to a shell once the CLI
+// exits, after recording the exit status (hooks.Manager.ReadExit).
+func Alive(manager *hooks.Manager, panes Panes, id string) bool {
+	if _, _, exited := manager.ReadExit(id); exited {
+		return false
+	}
+	return panes.ReadyExists(id)
 }
 
 // ErrUnchecked is Compose's refusal for a launch whose start-up files are

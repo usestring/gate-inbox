@@ -58,7 +58,7 @@ func warmReady(t *testing.T, m *Model, dir string) readyagent.Record {
 	if err := readyagent.Start(m.hooks, m.tmux, plan, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = m.tmux.KillReady(plan.Record.ID); _ = m.tmux.Kill(plan.Record.ID) })
+	t.Cleanup(func() { _, _ = m.tmux.KillReady(plan.Record.ID); _ = m.tmux.Kill(plan.Record.ID) })
 	return plan.Record
 }
 
@@ -109,6 +109,10 @@ func TestALaunchTakesTheMatchingReadyAgent(t *testing.T) {
 	if sess.Cwd != dir || sess.Tool != readyStandIn {
 		t.Fatalf("row = %+v", sess)
 	}
+	// Codex binds its conversation by the process's start, not the claim's.
+	if !sess.LaunchTime().Equal(rec.CreatedAt) {
+		t.Fatalf("row launch time = %v, want the ready agent's start %v", sess.LaunchTime(), rec.CreatedAt)
+	}
 	if !slices.ContainsFunc(sess.PendingInputs, func(input string) bool { return strings.HasSuffix(input, "survey the flaky tests") }) {
 		t.Fatalf("the prompt is not queued for the ready agent: %q", sess.PendingInputs)
 	}
@@ -155,6 +159,21 @@ func TestAReadyAgentWhoseFilesChangedIsNotTaken(t *testing.T) {
 	id := spawnStandIn(t, m, dir, "task")
 	if id == rec.ID {
 		t.Fatal("a launch took a ready agent that started before AGENTS.md existed")
+	}
+	assertReadyGone(t, m, rec)
+}
+
+func TestAReadyAgentWhoseCLIExitedIsNotTaken(t *testing.T) {
+	m := buildModel(t)
+	withReadyStandIn(t, m)
+	dir := t.TempDir()
+	rec := warmReady(t, m, dir)
+	// The launch script leaves a shell behind, so the pane outlives the CLI.
+	if err := os.WriteFile(m.hooks.ExitFile(rec.ID), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id := spawnStandIn(t, m, dir, "task"); id == rec.ID {
+		t.Fatal("a launch took a ready agent whose CLI had exited")
 	}
 	assertReadyGone(t, m, rec)
 }

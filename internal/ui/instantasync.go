@@ -199,6 +199,9 @@ func (r instantSpawnRun) launchReady(rec readyagent.Record, tool config.Tool, se
 		return false, nil
 	}
 	sess.ID = rec.ID
+	// The agent started with the ready pane, before this row: capture and
+	// revive look for its conversation from then (Session.LaunchTime).
+	sess.AgentLaunchedAt = rec.CreatedAt
 	sess.AgentSessionID = plan.AgentSessionID
 	sess.PendingInputs = plan.PendingInputs
 	sess.LaunchPrompt = plan.LaunchPrompt

@@ -478,6 +478,9 @@ type fakePanes struct {
 	created []string
 	killed  []string
 	fail    error
+	// stale is ids ReadyIDs still lists after a launch took their pane,
+	// as a listing read just before the rename would.
+	stale []string
 }
 
 func newFakePanes() *fakePanes { return &fakePanes{live: map[string]bool{}} }
@@ -493,12 +496,13 @@ func (f *fakePanes) CreateReady(id, cwd, command string, env map[string]string, 
 	return nil
 }
 
-func (f *fakePanes) KillReady(id string) error {
+func (f *fakePanes) KillReady(id string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	ended := f.live[id]
 	delete(f.live, id)
 	f.killed = append(f.killed, id)
-	return nil
+	return ended, nil
 }
 
 func (f *fakePanes) ReadyExists(id string) bool {
@@ -514,6 +518,7 @@ func (f *fakePanes) ReadyIDs() ([]string, error) {
 	for id := range f.live {
 		ids = append(ids, id)
 	}
+	ids = append(ids, f.stale...)
 	slices.Sort(ids)
 	return ids, nil
 }
@@ -570,7 +575,7 @@ func TestCleanupEndsEveryReadyAgent(t *testing.T) {
 	sessionFiles(t, manager, "a1a1a1a1")
 	_ = Save(manager.ConfigDir(), testRecord(ToolClaude, "a1a1a1a1", now))
 	_ = TouchDemand(manager.ConfigDir(), Spec{Kind: ToolClaude})
-	if err := Cleanup(manager, panes); err != nil {
+	if err := Cleanup(manager, panes, now); err != nil {
 		t.Fatal(err)
 	}
 	if ids, _ := panes.ReadyIDs(); len(ids) != 0 {
@@ -659,5 +664,62 @@ func TestRetireLeavesAnAgentALaunchClaimedFirst(t *testing.T) {
 	}
 	if _, err := os.Stat(hookFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Retire left the hook files: %v", err)
+	}
+}
+
+// A listing read just before a launch claimed, renamed and finished with a
+// pane still names it. The sweep and the board's cleanup must leave the
+// now-live session's files alone, since the kill by the ready name finds
+// nothing.
+func TestAStaleListingNeverRemovesATakenSessionsFiles(t *testing.T) {
+	for name, end := range map[string]func(*hooks.Manager, *fakePanes, time.Time){
+		"sweep":   func(m *hooks.Manager, p *fakePanes, now time.Time) { SweepStray(m, p, now) },
+		"cleanup": func(m *hooks.Manager, p *fakePanes, now time.Time) { _ = Cleanup(m, p, now) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager := hooks.NewManager(t.TempDir())
+			panes := newFakePanes()
+			now := time.Now()
+			_ = Save(manager.ConfigDir(), testRecord(ToolCodex, "d4d4d4d4", now))
+			rec, ok := Claim(manager.ConfigDir(), ToolCodex, now)
+			if !ok {
+				t.Fatal("claim failed")
+			}
+			Done(rec)
+			panes.stale = []string{"d4d4d4d4"}
+			sessionFiles(t, manager, "d4d4d4d4")
+			panes.live["c3c3c3c3"] = true
+			sessionFiles(t, manager, "c3c3c3c3")
+			end(manager, panes, now)
+			if _, err := os.Stat(filepath.Join(manager.Dir(), "d4d4d4d4.status")); err != nil {
+				t.Fatalf("a taken session's files went: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(manager.Dir(), "c3c3c3c3.status")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a stray pane's files stayed: %v", err)
+			}
+		})
+	}
+}
+
+// A ready pane whose CLI exited still stands, at the shell its launch
+// script drops to; the exit record is what shows the agent is gone.
+func TestAliveNeedsTheAgentNotJustItsPane(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	panes := newFakePanes()
+	panes.live["up"] = true
+	if !Alive(manager, panes, "up") {
+		t.Fatal("a running agent read as gone")
+	}
+	if Alive(manager, panes, "never") {
+		t.Fatal("an agent with no pane read as alive")
+	}
+	if err := os.MkdirAll(manager.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manager.ExitFile("up"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if Alive(manager, panes, "up") {
+		t.Fatal("an agent whose CLI exited read as alive")
 	}
 }

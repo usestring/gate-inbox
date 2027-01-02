@@ -30,7 +30,7 @@ func TestReadyPaneLifecycle(t *testing.T) {
 		if err := driver.CreateReady(each, t.TempDir(), "exec cat", nil, 80, 24); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { driver.KillReady(each); driver.Kill(each) })
+		t.Cleanup(func() { _, _ = driver.KillReady(each); driver.Kill(each) })
 	}
 	if !driver.ReadyExists(id) || driver.Exists(id) {
 		t.Fatal("a ready pane must exist under its ready name only")
@@ -56,15 +56,15 @@ func TestReadyPaneLifecycle(t *testing.T) {
 		t.Fatal("a second claim of one pane succeeded")
 	}
 	// KillReady leaves a claimed session alone.
-	if err := driver.KillReady(id); err != nil || !driver.Exists(id) {
-		t.Fatalf("KillReady ended a claimed session: %v", err)
+	if ended, err := driver.KillReady(id); err != nil || ended || !driver.Exists(id) {
+		t.Fatalf("KillReady ended a claimed session: ended %v, %v", ended, err)
 	}
 	if err := driver.CreateReady(id, t.TempDir(), "exec cat", nil, 80, 24); err == nil {
 		t.Fatal("CreateReady opened a ready pane for a live managed session")
 	}
 
-	if err := driver.KillReady(other); err != nil || driver.ReadyExists(other) {
-		t.Fatalf("KillReady left the pane: %v", err)
+	if ended, err := driver.KillReady(other); err != nil || !ended || driver.ReadyExists(other) {
+		t.Fatalf("KillReady left the pane: ended %v, %v", ended, err)
 	}
 	if ids, _ := driver.ReadyIDs(); len(ids) != 0 {
 		t.Fatalf("ReadyIDs after kill = %v", ids)

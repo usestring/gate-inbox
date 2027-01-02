@@ -39,7 +39,7 @@ var (
 // from the same value.
 func startReadyAgents(dir string, cfg config.Config, st *store.Store, driver *tmux.Driver) func() {
 	manager := hooks.NewManager(dir)
-	if err := readyagent.Cleanup(manager, driver); err != nil {
+	if err := readyagent.Cleanup(manager, driver, time.Now()); err != nil {
 		logging.Warn("could not end the ready agents an earlier board left", logging.Err(err))
 	}
 	w := &readyWarmer{
@@ -64,7 +64,7 @@ func startReadyAgents(dir string, cfg config.Config, st *store.Store, driver *tm
 	return func() {
 		cancel()
 		<-done
-		if err := readyagent.Cleanup(manager, driver); err != nil {
+		if err := readyagent.Cleanup(manager, driver, time.Now()); err != nil {
 			logging.Warn("could not end the ready agents as the board closed", logging.Err(err))
 		}
 	}
@@ -147,8 +147,8 @@ func (w *readyWarmer) retireReason(rec readyagent.Record, spec readyagent.Spec, 
 		return "unclaimed past its life"
 	case spec != rec.Spec:
 		return "the last launch asked for another"
-	case !w.panes.ReadyExists(rec.ID):
-		return "its pane is gone"
+	case !readyagent.Alive(w.manager, w.panes, rec.ID):
+		return "its agent is not running"
 	}
 	in, ok := w.contextInputs(now)
 	if !ok {

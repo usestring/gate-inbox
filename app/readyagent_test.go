@@ -20,7 +20,11 @@ func (p *warmerPanes) CreateReady(id, cwd, command string, env map[string]string
 	p.live[id] = true
 	return nil
 }
-func (p *warmerPanes) KillReady(id string) error  { delete(p.live, id); return nil }
+func (p *warmerPanes) KillReady(id string) (bool, error) {
+	ended := p.live[id]
+	delete(p.live, id)
+	return ended, nil
+}
 func (p *warmerPanes) ReadyExists(id string) bool { return p.live[id] }
 func (p *warmerPanes) ReadyIDs() ([]string, error) {
 	var ids []string
@@ -168,6 +172,16 @@ func TestWarmerRetires(t *testing.T) {
 			r.demand(t, mustReady(t, r).Spec)
 		}},
 		{"pane gone", func(t *testing.T, r *warmerRig) { r.spare = false; delete(r.panes.live, mustReady(t, r).ID) }},
+		{"agent exited", func(t *testing.T, r *warmerRig) {
+			r.spare = false
+			exit := r.w.manager.ExitFile(mustReady(t, r).ID)
+			if err := os.MkdirAll(filepath.Dir(exit), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(exit, []byte("0\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"an experiment changed", func(_ *testing.T, r *warmerRig) {
 			r.spare = false
 			r.w.settings = func() (map[string]string, error) {

@@ -464,9 +464,12 @@ type Tracing struct {
 // rather stop drawing the ones that are over than make a person sweep them.
 type Children struct {
 	// AutoArchiveAfter is how long a child whose pane has exited is kept on
-	// the list when it never reported back to its parent. An exited child
-	// that did report is archived as soon as the report lands, whatever this
-	// says. A child with a live pane is never swept, whatever its status.
+	// the list when it never reported back to its parent, or when its pane
+	// went in the middle of a turn (a reboot, a crash), since what it sent
+	// before then may have been an interim update. A child that reported and
+	// came to rest before it exited is archived as soon as the report lands,
+	// whatever this says. A child with a live pane is never swept, whatever
+	// its status.
 	AutoArchiveAfter Duration `toml:"auto_archive_after"`
 	// FinishedGrace is how long a finished child is kept after its spawner
 	// took the finish in -- the rest notice was delivered, or the spawner
@@ -2093,8 +2096,9 @@ const defaultConfig = `poll_interval = "2s"
 # tmux_socket = "gate-inbox"
 
 # Sessions another session spawned. A child whose pane has exited is archived
-# as soon as its report to the parent lands; one that never reported is kept
-# this long after it exits, then archived too. A child with a live pane is
+# as soon as its report to the parent lands, if it was at rest when it exited;
+# one that never reported, or whose pane went mid-turn, is kept this long
+# after it exits, then archived too. A child with a live pane is
 # never swept, whatever it reads as. The parent's badge goes on
 # counting them as "(+N done)".
 # [children]

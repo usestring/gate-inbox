@@ -29,12 +29,13 @@ func TestAutoArchivableChildrenLeavesParkedAndHibernatedChildren(t *testing.T) {
 			if err := st.CreateSession(sample("p1", "")); err != nil {
 				t.Fatalf("parent: %v", err)
 			}
-			age := time.Hour
 			if tt.reported {
-				// Inside the window, so only the delivered report qualifies it.
-				age = time.Minute
+				// Inside the window, so only the delivered report qualifies
+				// it, and at rest when it exited, so the report was final.
+				exitedChild(t, st, "p1", "kid", "finished")
+			} else {
+				childOf(t, st, "p1", "kid", "dead", time.Hour)
 			}
-			childOf(t, st, "p1", "kid", "dead", age)
 			if tt.reported {
 				id, _, err := st.Enqueue(InboxMessage{
 					SessionID: "p1", SenderID: "kid", SenderName: "probe",

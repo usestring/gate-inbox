@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -125,7 +126,11 @@ func Context(spec Spec, in ContextInputs) string {
 	line("exe", stamp(launch.Executable()))
 	line("cli", stamp(in.CLI))
 	for _, path := range watched(spec, in.Home) {
-		line("file", path, treeStamp(path))
+		digest, ok := treeStamp(path)
+		if !ok {
+			return Unchecked
+		}
+		line("file", path, digest)
 	}
 	gitDir := findGitDir(spec.Dir)
 	if gitDir != "" {
@@ -235,42 +240,94 @@ func stamp(path string) string {
 }
 
 // treeMaxEntries and treeMaxDepth bound treeStamp's walk, so a huge skills
-// tree costs a fixed amount on every warmer pass. Past them the entries go
-// unchecked.
+// tree costs a fixed amount on every warmer pass.
 const (
 	treeMaxEntries = 4000
 	treeMaxDepth   = 6
 )
 
+// Unchecked is Context for a launch whose start-up files run past
+// treeStamp's bounds. No agent is started for it, and it matches none: an
+// edit past the bounds would go unseen.
+const Unchecked = "unchecked"
+
 // treeStamp is stamp for a file, and for a directory the stamp of every
 // entry under it, so editing a file inside one counts as a change: a
 // directory's own time moves only when an entry is added or removed.
-func treeStamp(root string) string {
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return stamp(root)
+// Symlinks are followed, the root and linked folders alike, since skill
+// folders are often links into a repository. ok is false when the tree runs
+// past the bounds.
+func treeStamp(root string) (digest string, ok bool) {
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return stamp(root), true
 	}
-	h := sha256.New()
-	entries := 0
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() {
+		return stamp(root), true
+	}
+	w := treeWalk{h: sha256.New(), open: map[string]bool{}}
+	fmt.Fprintf(w.h, ".\x00%s\n", stamp(real))
+	ok = w.dir(real, ".", 1)
+	return hex.EncodeToString(w.h.Sum(nil)), ok
+}
+
+// skippedFolder is a folder treeStamp stamps but does not enter: a skill's
+// dependencies or a hidden folder such as .git. Neither CLI loads them as
+// it starts, and a skill with a browser library installed would otherwise
+// run the walk past its bounds.
+func skippedFolder(name string) bool {
+	return name == "node_modules" || strings.HasPrefix(name, ".")
+}
+
+type treeWalk struct {
+	h       hash.Hash
+	entries int
+	// open is the real paths of the folders being walked, so a link back
+	// to one of them is recorded rather than followed forever.
+	open map[string]bool
+}
+
+// dir stamps the entries of the folder at real, named rel from the root,
+// depth levels down, and descends into the folders among them.
+func (w *treeWalk) dir(real, rel string, depth int) bool {
+	w.open[real] = true
+	defer delete(w.open, real)
+	entries, err := os.ReadDir(real)
+	if err != nil {
+		fmt.Fprintf(w.h, "%s\x00unreadable\n", rel)
+		return true
+	}
+	for _, e := range entries {
+		if w.entries++; w.entries > treeMaxEntries {
+			return false
+		}
+		name := filepath.Join(rel, e.Name())
+		path := filepath.Join(real, e.Name())
+		if e.Type()&fs.ModeSymlink != 0 {
+			if path, err = filepath.EvalSymlinks(path); err != nil {
+				fmt.Fprintf(w.h, "%s\x00broken link\n", name)
+				continue
+			}
+		}
+		info, err := os.Stat(path)
 		if err != nil {
-			fmt.Fprintf(h, "%s\x00unreadable\n", path)
-			return nil
+			fmt.Fprintf(w.h, "%s\x00absent\n", name)
+			continue
 		}
-		rel, _ := filepath.Rel(root, path)
-		if d.IsDir() && rel != "." && strings.Count(rel, string(filepath.Separator)) >= treeMaxDepth {
-			return filepath.SkipDir
+		fmt.Fprintf(w.h, "%s\x00%d:%d:%s\n", name, info.Size(), info.ModTime().UnixNano(), info.Mode())
+		if !info.IsDir() || skippedFolder(e.Name()) {
+			continue
 		}
-		entries++
-		if entries > treeMaxEntries {
-			fmt.Fprintln(h, "truncated")
-			return filepath.SkipAll
+		if w.open[path] {
+			fmt.Fprintf(w.h, "%s\x00loop\n", name)
+			continue
 		}
-		// stamp follows a symlinked skill to what it points at.
-		fmt.Fprintf(h, "%s\x00%s\n", rel, stamp(path))
-		return nil
-	})
-	return hex.EncodeToString(h.Sum(nil))
+		if depth >= treeMaxDepth || !w.dir(path, name, depth+1) {
+			return false
+		}
+	}
+	return true
 }
 
 // fileDigest hashes a small file's bytes.

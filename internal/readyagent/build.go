@@ -1,6 +1,7 @@
 package readyagent
 
 import (
+	"errors"
 	"os"
 	"time"
 
@@ -75,6 +76,9 @@ func Compose(manager *hooks.Manager, toolName string, tool config.Tool, spec Spe
 	}
 	in.CLI = CLIOf(command)
 	context := Context(spec, in)
+	if context == Unchecked {
+		return Plan{}, ErrUnchecked
+	}
 	return Plan{
 		Record: Record{
 			ID:             id,
@@ -192,3 +196,7 @@ func SweepStray(manager *hooks.Manager, panes Panes, now time.Time) {
 		removeFiles(manager, id)
 	}
 }
+
+// ErrUnchecked is Compose's refusal for a launch whose start-up files are
+// too many to fingerprint (Unchecked).
+var ErrUnchecked = errors.New("too many start-up files to check for changes")

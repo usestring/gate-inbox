@@ -169,6 +169,10 @@ func TestJevFinishIgnoresAStaleVerdict(t *testing.T) {
 	}
 }
 
+// noCloseout pins [finish_check] closeout off, which ships on, for tests of
+// the finish check's own question.
+var noCloseout = config.FinishCheck{Closeout: new(false)}
+
 func TestJevFinishCandidateRecognizesClaudeWrappers(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -181,7 +185,7 @@ func TestJevFinishCandidateRecognizesClaudeWrappers(t *testing.T) {
 		{"codex", config.Tool{Command: "codex"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := &Model{cfg: config.Config{Tools: map[string]config.Tool{tc.name: tc.tool}},
+			m := &Model{cfg: config.Config{Tools: map[string]config.Tool{tc.name: tc.tool}, FinishCheck: noCloseout},
 				sessions: []store.Session{{ID: "finished", Tool: tc.name, Status: status.Finished}}}
 			_, _, got := m.jevFinishCandidate()
 			if got != tc.want {
@@ -258,7 +262,7 @@ func TestJevFinishUsesAnIndependentLocator(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.1},"missing_chrome":{"type":"noul","noul":0.9}}}`))}, nil
 	})}
-	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}, FinishCheck: noCloseout},
 		sessions: []store.Session{sess}, jevFinishCheck: true, conversation: &conversationView{locator: locator},
 		rows: []treeRow{{sess: sess}}}
 	preview := m.readConversation()
@@ -303,7 +307,7 @@ func TestJevFinishAsksOnceForTheSameTurns(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.4},"missing_chrome":{"type":"noul","noul":0.1}}}`))}, nil
 	})}
-	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}, FinishCheck: noCloseout},
 		sessions: []store.Session{sess}, jevFinishCheck: true,
 		conversation: &conversationView{locator: search.NewLocator(home, "")}}
 
@@ -345,7 +349,7 @@ func TestJevFinishAsksAgainAfterADroppedVerdict(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.4},"missing_chrome":{"type":"noul","noul":0.1}}}`))}, nil
 	})}
-	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}, FinishCheck: noCloseout},
 		sessions: []store.Session{sess}, jevFinishCheck: true,
 		conversation: &conversationView{locator: search.NewLocator(home, "")}}
 
@@ -525,7 +529,7 @@ func runJevFinishOver(t *testing.T, lines ...string) *Model {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 			`{"model":"` + jevModel + `","answers":{"same_goal":{"type":"noul","noul":0.95},"finished":{"type":"noul","noul":0.95},"missing_chrome":{"type":"noul","noul":0.05}}}`))}, nil
 	})}
-	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}},
+	m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"claude": {Command: "claude"}}, FinishCheck: noCloseout},
 		sessions: []store.Session{sess}, jevFinishCheck: true,
 		conversation: &conversationView{locator: search.NewLocator(home, "")}}
 	finish := m.checkFinishedWithJev()

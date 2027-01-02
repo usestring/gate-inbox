@@ -1102,6 +1102,22 @@ type Model struct {
 	arrivals arrivalsState
 	// offer is the toast naming panes just adopted, while it is up.
 	offer adoptOffer
+	// noticesSeen is the one-time notices about defaults already shown
+	// (defaultnotice.go), read from the store on first use.
+	noticesSeen map[string]bool
+	// autoNoticeGen is the holding box of a launch whose CLI the board
+	// chose, so the automatic agent notice is raised when that launch
+	// lands rather than before it starts, where its own lines replace it.
+	autoNoticeGen uint64
+	// classifierNotice is the classifier notice's text while it waits for
+	// a key press on screen; empty once read or never raised.
+	classifierNotice string
+	// finishCheckWaits is whether the finish check holds its sends for that
+	// notice (refreshFinishCheckWaits).
+	finishCheckWaits bool
+	// prFeedbackActed is set off the event loop when a PR refresh carries
+	// feedback for a session, so the loop can raise its notice.
+	prFeedbackActed *atomic.Bool
 	// leavingOut is the rows being left out while their pane PIDs are read.
 	leavingOut map[string]bool
 	// restoreArmed is set by Init, so only a real startup marks the sessions
@@ -1343,6 +1359,10 @@ type quickState struct {
 }
 
 type settingsState struct {
+	// touched is the stored keys this visit changed. An unset row left
+	// alone stays unset on save, so a default keeps following the board's
+	// default and keeps its one-time notice (defaultnotice.go).
+	touched              map[string]bool
 	search               textinput.Model
 	hibernateSensitivity string
 	toolNames            []string
@@ -1816,6 +1836,8 @@ func New(cfg config.Config, st *store.Store, driver *tmux.Driver, engine *status
 		replyAlternatives: storedExperiment(st, replyAlternativesSetting),
 		waitForReplies:    storedExperiment(st, waitForRepliesSetting),
 	}
+	model.watchPRFeedback()
+	model.refreshFinishCheckWaits()
 	model.poller.tools = cfg.Tools
 	model.poller.naming = cfg.Naming
 	model.poller.interruptKeys = interruptKeys
@@ -3388,6 +3410,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if err != nil {
 			m.errBar.text = "review queue: " + err.Error()
 		}
+		m.notePRFeedback()
 		// Work that has just resolved is work the tree can hang rows off.
 		m.rebuildRows()
 		return m, tea.Batch(reread, m.triagePickupCmd(), m.keepReviewsAhead())
@@ -3802,6 +3825,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.ackClassifierNotice()
 		m.replies.hold = nil
 		model, cmd := m.handleKey(msg)
 		m.syncPollInput()

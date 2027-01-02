@@ -44,7 +44,7 @@ import (
 // shell command run in the session. It does not wrap: once every command has
 // gone out, pressing again sends nothing, so no command runs twice by accident.
 
-const jevCopySetting = "experimental_jev_copy"
+const jevCopySetting = store.JevCopySetting
 
 const jevCopyTimeout = 6 * time.Second
 
@@ -251,7 +251,7 @@ func (m *Model) readJevTurn(sess store.Session, turn, run string) (tea.Model, te
 		m.errBar.text = "Copy needs a configured provider (Settings → Classifier)"
 		return m, nil
 	}
-	if m.conversation == nil {
+	if m.conversation == nil || m.classifierHeld(jevCopySetting, false) {
 		return m, nil
 	}
 	m.jevCopy.busy = true

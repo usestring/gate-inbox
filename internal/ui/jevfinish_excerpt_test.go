@@ -150,7 +150,7 @@ func TestJevFinishExcerptVerdictOnTheBoard(t *testing.T) {
 			m := buildModel(t)
 			createSession(t, m, "excerpt", t.TempDir(), "")
 			m.jevFinishCheck = true
-			m.cfg.FinishCheck.Closeout = closeout
+			m.cfg.FinishCheck.Closeout = new(closeout)
 			m.sessions[0].Status = status.Finished
 			m.sessions[0].LastStatusAt = time.Now()
 			sess := m.sessions[0]

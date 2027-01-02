@@ -239,6 +239,7 @@ func (m *Model) toggleJevRow() bool {
 	switch m.settings.jevCursor {
 	case jevRowAutoSuggest:
 		m.settings.jevAutoSuggest = !m.settings.jevAutoSuggest
+		m.settings.touch(jevAutoSuggestSetting)
 	case jevRowProvider:
 		m.switchClassifier()
 	case jevRowPiAutoMode:

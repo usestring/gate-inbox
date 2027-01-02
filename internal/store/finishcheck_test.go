@@ -3,12 +3,16 @@ package store
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/usestring/gate-inbox/internal/classifier"
 )
 
-// The finish check ships off: a board with no state.db, or one that never
-// set it, has it off, and only "on" turns it on. Reading it never creates
-// the database.
+// The finish check ships on for the board, and sessions are served its tool
+// while it is left at that default only once a classifier key is configured.
+// A board with no state.db has it off, a stored value always wins, and
+// reading it never creates the database.
 func TestFinishCheckOn(t *testing.T) {
+	t.Setenv(classifier.JEV.KeyEnv(), "")
 	dir := t.TempDir()
 	if FinishCheckOn(dir) {
 		t.Fatal("a board with no state.db has the finish check on")
@@ -24,14 +28,23 @@ func TestFinishCheckOn(t *testing.T) {
 	for _, c := range []struct {
 		value string
 		want  bool
-	}{{"", false}, {"off", false}, {"on", true}, {"off", false}} {
+		keyed bool
+	}{{"", false, true}, {"off", false, false}, {"on", true, true}, {"off", false, false}} {
 		if c.value != "" {
 			if err := st.SetSetting(FinishCheckSetting, c.value); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if got := FinishCheckOn(dir); got != c.want || st.FinishCheckEnabled() != c.want {
-			t.Errorf("setting %q: FinishCheckOn = %v, FinishCheckEnabled = %v, want %v", c.value, got, st.FinishCheckEnabled(), c.want)
+		if got := FinishCheckOn(dir); got != c.want {
+			t.Errorf("setting %q with no key: FinishCheckOn = %v, want %v", c.value, got, c.want)
 		}
+		if got := st.FinishCheckEnabled(); got != c.keyed {
+			t.Errorf("setting %q: FinishCheckEnabled = %v, want %v", c.value, got, c.keyed)
+		}
+		t.Setenv(classifier.JEV.KeyEnv(), "test-key")
+		if got := FinishCheckOn(dir); got != c.keyed {
+			t.Errorf("setting %q with a key: FinishCheckOn = %v, want %v", c.value, got, c.keyed)
+		}
+		t.Setenv(classifier.JEV.KeyEnv(), "")
 	}
 }

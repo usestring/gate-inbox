@@ -54,7 +54,7 @@ func TestCloseoutTier(t *testing.T) {
 func TestCloseoutCoversCodexOnlyWhenOn(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		m := &Model{cfg: config.Config{Tools: map[string]config.Tool{"codex": {Command: "codex"}},
-			FinishCheck: config.FinishCheck{Closeout: on}},
+			FinishCheck: config.FinishCheck{Closeout: new(on)}},
 			sessions: []store.Session{{ID: "finished", Tool: "codex", Status: status.Finished}}}
 		if _, _, got := m.jevFinishCandidate(); got != on {
 			t.Fatalf("closeout=%v: Codex candidate = %v", on, got)
@@ -80,7 +80,7 @@ func TestCloseoutActsOnTier(t *testing.T) {
 			m := buildModel(t)
 			createSession(t, m, "closeout", t.TempDir(), "")
 			m.jevFinishCheck = true
-			m.cfg.FinishCheck.Closeout = true
+			m.cfg.FinishCheck.Closeout = new(true)
 			m.cfg.FinishCheck.CollectOnly = tc.collectOnly
 			m.sessions[0].Status = status.Finished
 			m.sessions[0].LastStatusAt = time.Now()
@@ -119,7 +119,7 @@ func TestCloseoutCheckInWaitsForIdleRest(t *testing.T) {
 		}, false},
 		{"row no longer finished", closeoutAskDelay, func(m *Model) { m.sessions[0].Status = status.Idle }, false},
 		{"check turned off", closeoutAskDelay, func(m *Model) { m.jevFinishCheck = false }, false},
-		{"close-out turned off", closeoutAskDelay, func(m *Model) { m.cfg.FinishCheck.Closeout = false }, false},
+		{"close-out turned off", closeoutAskDelay, func(m *Model) { m.cfg.FinishCheck.Closeout = new(false) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
@@ -128,7 +128,7 @@ func TestCloseoutCheckInWaitsForIdleRest(t *testing.T) {
 			now := start
 			m.clock = func() time.Time { return now }
 			m.jevFinishCheck = true
-			m.cfg.FinishCheck.Closeout = true
+			m.cfg.FinishCheck.Closeout = new(true)
 			m.sessions[0].Status = status.Finished
 			m.sessions[0].LastStatusAt = start
 			sess := m.sessions[0]

@@ -311,6 +311,13 @@ func (m *Model) finishRemoteLaunch(msg remoteLaunchedMsg) tea.Cmd {
 			done += " (" + cleanText(msg.session.Warning) + ")"
 		}
 		m.reportDone(done)
+		// Only for a CLI the board chose (the picker also lands here, with
+		// the operator's own choice), and after the launch's own line so
+		// that line does not replace it.
+		if msg.placingGen != 0 && msg.placingGen == m.autoNoticeGen {
+			m.autoNoticeGen = 0
+			m.noteAutoAgent(msg.autoTool)
+		}
 		return refresh
 	}
 	m.form.hostLaunching = false

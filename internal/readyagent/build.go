@@ -122,6 +122,15 @@ func Start(manager *hooks.Manager, panes Panes, plan Plan, width, height int) er
 		removeFiles(manager, id)
 		return err
 	}
+	// The preview ran before the session's files existed, and a claim's
+	// preview reads the ones just written (a compact window's own settings
+	// file, for one), so the record carries the fingerprint a claim will see.
+	composed, err := Preview(manager, spec.Tool, plan.Tool, plan.BaseCommand, spec, id, plan.Contributed)
+	if err != nil {
+		removeFiles(manager, id)
+		return err
+	}
+	plan.Record.Fingerprint = Fingerprint(spec.Tool, plan.Tool, spec, composed.Command, composed.Env, plan.Record.Context)
 	if err := panes.CreateReady(id, spec.Dir, command, env, width, height); err != nil {
 		removeFiles(manager, id)
 		return err

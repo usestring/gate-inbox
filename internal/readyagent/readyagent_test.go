@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -818,5 +819,40 @@ func TestConfigEnvTakesALeadingAssignmentOverTheEnvironment(t *testing.T) {
 	got := ConfigEnv("CODEX_HOME='/b' exec codex --x CLAUDE_CONFIG_DIR=/no", map[string]string{"CODEX_HOME": "/a", "OTHER": "1"})
 	if len(got) != 1 || got["CODEX_HOME"] != "/b" {
 		t.Fatalf("ConfigEnv = %v, want only CODEX_HOME=/b", got)
+	}
+}
+
+func TestStartRecordsTheFingerprintAClaimSees(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	panes := newFakePanes()
+	tool := config.Tool{
+		Command: "true", StatusSource: hooks.StatusSourceClaude, SessionIDFlag: "--session-id",
+		DefaultCompactWindow: 200000,
+	}
+	spec := Spec{Kind: ToolClaude, Tool: "compacting", Dir: t.TempDir()}
+	home := t.TempDir()
+	in := ContextInputs{ConfigDir: manager.ConfigDir(), Home: home, Now: time.Now(), Env: map[string]string{}}
+	id, agentSessionID := "f6f6f6f6", "00000000-0000-4000-8000-000000000001"
+	contributed := Contributed(spec, id, agentSessionID)
+	plan, err := Compose(manager, spec.Tool, tool, spec, contributed, in, id, agentSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(manager, panes, plan, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := Peek(manager.ConfigDir(), ToolClaude)
+	if !ok {
+		t.Fatal("no record")
+	}
+	composed, err := Preview(manager, spec.Tool, tool, plan.BaseCommand, spec, id, contributed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(composed.Command, id) {
+		t.Fatalf("the claim's command does not name the session's own settings, so this test proves nothing: %s", composed.Command)
+	}
+	if got := Fingerprint(spec.Tool, tool, spec, composed.Command, composed.Env, rec.Context); got != rec.Fingerprint {
+		t.Fatal("a claim composes a different fingerprint from the one Start recorded")
 	}
 }

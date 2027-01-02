@@ -252,6 +252,7 @@ func TestReadyAgentToggleDefaultsOnAndSavingLeavesConfigInCharge(t *testing.T) {
 		t.Fatal("the toggle reads off by default")
 	}
 	m.settings.readyAgent = false
+	m.settings.touch(readyAgentSetting)
 	m.persistExperiments()
 	if m.store.ReadyAgentChoice() != "off" {
 		t.Fatal("turning the toggle off stored no off")

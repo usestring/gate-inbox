@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.1](https://github.com/usestring/gate-inbox/compare/v1.13.0...v1.13.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **triage:** rank errored sessions behind live work ([#1384](https://github.com/usestring/gate-inbox/issues/1384)) ([4523af9](https://github.com/usestring/gate-inbox/commit/4523af905dcecbc775e32ad1716475ebcbfa0351))
+
 ## [1.13.0](https://github.com/usestring/gate-inbox/compare/v1.12.0...v1.13.0) (2027-01-01)
 
 

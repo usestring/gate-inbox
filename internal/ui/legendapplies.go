@@ -121,7 +121,8 @@ func (m *Model) applies(ctx keymap.Context, action keymap.Action, row treeRow) b
 		}
 		return false
 	case keymap.CopyJev, keymap.RunJev:
-		return m.jevCopyOn && row.sess.ID != "" && !row.sess.Archived
+		// Smart copy ships on, so without a key its keys would only say a key is missing.
+		return m.jevCopyOn && m.jevAPIKey() != "" && row.sess.ID != "" && !row.sess.Archived
 	case keymap.Priority:
 		return row.isGroup || (row.sess.ID != "" && !row.sess.Archived)
 	case keymap.Rename, keymap.Move:

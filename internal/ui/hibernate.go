@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -164,6 +165,9 @@ func (m *Model) applyHibernateSettled(msg hibernateSettledMsg) {
 	}
 	if msg.hibernated > 0 {
 		logging.Info("hibernated idle sessions", "count", msg.hibernated, "sensitivity", m.hibernateSensitivity())
+		m.noteDefault(noticeHibernate, m.settingSet(hibernateSensitivitySetting) || m.cfg.HibernateSensitivity != "",
+			fmt.Sprintf("Hibernated %d idle %s to free memory; each wakes on its next message or when you open it · %s → hibernation changes this",
+				msg.hibernated, plural(msg.hibernated, "session", "sessions"), m.settingsKey()))
 	}
 	if msg.err != nil {
 		logging.Warn("hibernate", "err", msg.err)

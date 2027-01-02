@@ -45,7 +45,8 @@ const lastToolSetting = "last_tool"
 // says why it could not.
 const (
 	newSessionAgentSetting = "new_session_agent"
-	// newSessionAgentAsk is the default: the quick key opens the box.
+	// newSessionAgentAsk opens the box on the quick key. It is the default
+	// in a build with nobody to ask for auto.
 	newSessionAgentAsk = "ask"
 	// newSessionAgentLast skips the box and starts the CLI the last spawn
 	// used.
@@ -55,19 +56,35 @@ const (
 	newSessionAgentDefault = "default tool"
 	// newSessionAgentAuto skips the box and starts the CLI the build decides
 	// on (see autoDecider), or the default tool when it cannot; settings
-	// offers it only in a build that can decide.
+	// offers it only in a build that can decide, and it is the default
+	// there.
 	newSessionAgentAuto = "auto"
 )
 
 // newSessionAgentModes is the setting's cycle order.
 var newSessionAgentModes = []string{newSessionAgentAsk, newSessionAgentLast, newSessionAgentDefault, newSessionAgentAuto}
 
+// storedNewSessionAgent reads new_session_agent. Unset is auto in a build
+// that can decide (defaultNewSessionAgent); an unreadable store or an unknown
+// value asks.
 func storedNewSessionAgent(st *store.Store) string {
 	chosen, err := st.Setting(newSessionAgentSetting)
 	if err != nil {
 		return newSessionAgentAsk
 	}
+	if chosen == "" {
+		return defaultNewSessionAgent()
+	}
 	return normalizeNewSessionAgent(chosen)
+}
+
+// defaultNewSessionAgent is new_session_agent when the operator never set it:
+// auto in a build with an extension that decides or chooses a CLI, else ask.
+func defaultNewSessionAgent() string {
+	if _, ok := autoDecider(); ok {
+		return newSessionAgentAuto
+	}
+	return newSessionAgentAsk
 }
 
 func normalizeNewSessionAgent(chosen string) string {
@@ -392,6 +409,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		}
 		logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 		m.autoRouting = true
+		m.noteAutoAgent(msg.name)
 		return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: msg.name}, msg.name)
 	}
 	if m.placingLive(msg.gen) {
@@ -408,6 +426,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
 			m.reportDone(text)
 		}
+		m.noteAutoAgent(msg.name)
 	}
 	return model, cmd
 }

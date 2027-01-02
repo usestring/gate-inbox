@@ -529,8 +529,9 @@ func TestInboxZeroKeepsADraftWhenAReviewArrives(t *testing.T) {
 	}
 }
 
-func TestTheReviewQueueStaysOffUntilItsExperimentIsOn(t *testing.T) {
+func TestTheReviewQueueStaysOffWhileItsExperimentIsOff(t *testing.T) {
 	m := smartFleet(t, smartSess("asking", status.Waiting, 30*time.Minute))
+	m.reviewQueue = false
 	m.reviews = []store.ReviewRequest{reviewAsk(1, 3*time.Hour)}
 	m.rebuildRows()
 	m.toggleReviewsTab()

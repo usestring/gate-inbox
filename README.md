@@ -101,7 +101,8 @@ picks them back up.
 
 **Spawn.** `ctrl+n` asks which agent and starts a session in the selected group. `ctrl+j` is the
 quick key: it starts the agent **new session agent** in settings names (last used, default tool or
-auto) without asking, and asks only while that setting is on ask. `ctrl+alt+n` opens the full form
+auto) without asking, and asks only while that setting is on ask. Unset, it is auto where the
+build can choose an agent and ask elsewhere. `ctrl+alt+n` opens the full form
 (tool, name, directory, first prompt, group). Agents name their own sessions after the task.
 
 **Reuse prompts (experimental).** Enable **Prompt suggestions** under Settings → Experimental
@@ -421,9 +422,10 @@ Run `bash hooks/skill-gate-inbox-priority.test.sh` from the Gate Inbox checkout 
 
 ## Experimental features
 
-Gate Inbox uses TypeSafe's Jev as the default classifier for three opt-in features. Add a Jev API
-key under Settings → Classifier, then enable the features you want under Settings → Experimental.
-You can also select Clef as the classifier.
+Gate Inbox uses TypeSafe's Jev as the default classifier for the features below. Add a Jev API
+key under Settings → Classifier, then set the features you want under Settings → Experimental.
+You can also select Clef as the classifier. The finish check and smart copy ship on and do nothing
+without a key; with one, the board says once where session text goes before either sends any.
 
 - **Finish check.** The selected classifier compares a Claude Code session's opening request
   with its end state. It reports high-confidence completions and can resume aligned work blocked

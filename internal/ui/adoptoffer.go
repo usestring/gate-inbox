@@ -71,6 +71,12 @@ func (m *Model) offerAdopted(ids []string, now time.Time) {
 	text := fmt.Sprintf("%s · %s brings %s in · %s leaves %s out", subject,
 		m.keyFor(keymap.ContextList, keymap.BringIn), plural(n, "it", "them"),
 		m.keyFor(keymap.ContextList, keymap.LeaveOut), plural(n, "it", "them"))
+	// Keeping outside panes as they are is a default; the first toast for
+	// an operator who never chose it says where the choice lives. If that
+	// can't be recorded, the hint waits for a later toast.
+	if m.noticeDue(noticeOutsidePanes, m.settingSet(outsidePanesSetting)) && m.markNoticeShown(noticeOutsidePanes) == nil {
+		text += " · " + m.settingsKey() + " → outside panes sets what happens to such panes"
+	}
 	m.offer = adoptOffer{ids: ids, text: text, until: now.Add(adoptOfferFor)}
 	m.reportDone(text)
 }

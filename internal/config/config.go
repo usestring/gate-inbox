@@ -492,7 +492,11 @@ type Children struct {
 
 // Work configures how the board follows its sessions' pull requests and tickets.
 type Work struct {
-	PRFeedback bool `toml:"pr_feedback"`
+	// PRFeedback is a pointer so that absent means on: human review
+	// requests, unresolved threads and merge conflicts on a session's pull
+	// request go back to that session. It reads nothing without the GitHub
+	// integration.
+	PRFeedback *bool `toml:"pr_feedback"`
 
 	// SettleAfter is how long a merged or closed pull request, or a completed
 	// or cancelled ticket, stays on the board after the operator first had it
@@ -623,7 +627,7 @@ func (r Reviews) Prepares() bool { return r.Prepare == nil || *r.Prepare }
 // when it walks reviews alone, where every handover is a review and a deeper
 // batch keeps a prepared one waiting at each.
 const (
-	DefaultReviewBatch            = 5
+	DefaultReviewBatch            = 2
 	DefaultReviewBatchReviewsOnly = 10
 )
 
@@ -921,21 +925,14 @@ func (c OpenCode) SharedServer() bool {
 
 // Naming configures how sessions get their names.
 type Naming struct {
-	// Ask controls when an agent is asked to name its own session. Unset,
-	// the board names sessions from conversation titles and adds no naming
-	// text to session prompts, except that a session whose user's prompt is
-	// only a link is told once, beside that prompt, to name itself after the
-	// link's subject: its title can only name the site. False never asks.
-	// True asks every session at launch, and then the link note is not given.
+	// Ask controls whether an agent is asked to name its own session. Unset
+	// or false, the board names sessions from conversation titles and adds
+	// no naming text to session prompts. True asks every session at launch.
 	Ask *bool `toml:"ask"`
 }
 
 // Asks reports whether every session is asked to name itself at launch.
 func (n Naming) Asks() bool { return n.Ask != nil && *n.Ask }
-
-// AsksAfterLink reports whether a session whose user's prompt is only a
-// link is asked to name itself once it has read the link.
-func (n Naming) AsksAfterLink() bool { return n.Ask == nil }
 
 func (n Naming) LaunchTool(tool Tool) Tool {
 	tool.SkipRenameDirective = tool.SkipRenameDirective || !n.Asks()
@@ -1069,9 +1066,18 @@ type FinishCheck struct {
 	// session by whether it waits on the user: one that looks complete is
 	// named in the notice bar, one that may still have work gets the
 	// close-out prompt, and one that waits on the user is left alone. It
-	// never closes a session. With CollectOnly it only logs the tier.
-	Closeout bool `toml:"closeout"`
+	// never closes a session. With CollectOnly it only logs the tier. Unset
+	// means on (ClosesOut).
+	Closeout *bool `toml:"closeout"`
 }
+
+// ClosesOut reports whether the finish check sorts finished sessions and
+// prompts them (Closeout): unset means yes.
+func (f FinishCheck) ClosesOut() bool { return f.Closeout == nil || *f.Closeout }
+
+// FeedsBackPRs reports whether review requests, threads and conflicts on a
+// session's pull request go back to it (PRFeedback).
+func (w Work) FeedsBackPRs() bool { return w.PRFeedback == nil || *w.PRFeedback }
 
 // PiOperationRules names operator-trusted commands for routine creates and
 // the exact GitHub repositories where a checked PR command can also push.
@@ -2137,14 +2143,14 @@ const defaultConfig = `poll_interval = "2s"
 # carry on. Set it false to leave such sessions alone.
 # idle_compactions = true
 
-# Save Finish check candidates locally for review. closeout also checks
-# Codex rows and sorts each finished session: one that looks complete is
-# named in the notice bar, one that may still have work gets a prompt to
-# finish or hand it off, and one waiting on you is left alone. It never
-# closes a session.
+# Save Finish check candidates locally for review. closeout, on unless set
+# false, also checks Codex rows and sorts each finished session: one that
+# looks complete is named in the notice bar, one that may still have work
+# gets a prompt to finish or hand it off, and one waiting on you is left
+# alone. It never closes a session.
 # [finish_check]
 # collect_only = true
-# closeout = true
+# closeout = false
 
 # The board's layout. sidebar is the side of the frame the sessions list sits
 # on, "right" or "left"; the session's pane takes the other side. Settings
@@ -2156,9 +2162,8 @@ const defaultConfig = `poll_interval = "2s"
 # sidebar = "right"
 # offer_cli_on_limit = true
 
-# The board uses conversation titles for names, and asks a session to name
-# itself only when its user's prompt is just a link. true asks every session
-# at launch; false never asks.
+# The board uses conversation titles for names and never asks a session to
+# name itself. true asks every session at launch.
 # [naming]
 # ask = true
 
@@ -2170,6 +2175,7 @@ const defaultConfig = `poll_interval = "2s"
 # Return human review requests, unresolved current-commit threads and confirmed
 # merge conflicts through the same guarded inbox, with two prompts per kind.
 # Use one feedback source per PR; independent external watchers can duplicate it.
+# On unless set false; it needs the GitHub integration.
 # pr_feedback = false
 #
 # Your own page hosts. A shell command a session runs that matches publish is

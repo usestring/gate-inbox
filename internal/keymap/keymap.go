@@ -291,6 +291,7 @@ func (m *Map) apply(overrides Overrides) []Problem {
 		if !ok {
 			continue
 		}
+		applied := map[Action]bool{}
 		for _, action := range sortedActions(wanted) {
 			keys := wanted[action]
 			if renamed, ok := m.aliases[ctx][action]; ok {
@@ -326,10 +327,37 @@ func (m *Map) apply(overrides Overrides) []Problem {
 				continue
 			}
 			m.byAction[ctx][action] = cleaned
+			applied[action] = true
 		}
+		m.yieldDefaults(ctx, applied)
 	}
 	problems = append(problems, m.collisions()...)
 	return problems
+}
+
+// yieldDefaults takes a yielding key (yieldingKeys) an override claims off
+// any action still on its catalog keys, so a key an operator bound before a
+// later build gave it a default keeps doing what they bound it to. Any other
+// clash goes to collisions, where the catalog's first action keeps the key.
+func (m *Map) yieldDefaults(ctx Context, applied map[Action]bool) {
+	claimed := map[string]bool{}
+	for action := range applied {
+		for _, key := range m.byAction[ctx][action] {
+			if yieldingKeys[ctx][key] {
+				claimed[key] = true
+			}
+		}
+	}
+	if len(claimed) == 0 {
+		return
+	}
+	for _, action := range m.order[ctx] {
+		if applied[action] {
+			continue
+		}
+		keys := m.byAction[ctx][action]
+		m.byAction[ctx][action] = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return claimed[key] })
+	}
 }
 
 // collisions finds two actions on one screen left holding the same key, and

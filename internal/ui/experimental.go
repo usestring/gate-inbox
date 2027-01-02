@@ -14,7 +14,7 @@ import (
 
 const jevAutoSuggestSetting = "experimental_jev_auto_suggest"
 const promptSuggestionsSetting = "experimental_prompt_suggestions"
-const reviewQueueSetting = "experimental_review_queue"
+const reviewQueueSetting = store.ReviewQueueSetting
 const arrowsStaySetting = "experimental_arrows_stay_in_session"
 const replyAlternativesSetting = "experimental_reply_alternatives"
 const waitForRepliesSetting = "experimental_wait_for_replies"
@@ -75,7 +75,7 @@ func storedExperiment(st *store.Store, setting string) bool {
 	if setting == waitForRepliesSetting || setting == store.ReadyAgentSetting {
 		return value != "off"
 	}
-	return err == nil && value == "on"
+	return err == nil && store.SwitchOn(setting, value)
 }
 
 func storedJevAutoSuggest(st *store.Store) bool { return storedExperiment(st, jevAutoSuggestSetting) }

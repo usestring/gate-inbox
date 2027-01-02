@@ -30,8 +30,14 @@ func finishWindowModel(t *testing.T, n int) (*Model, *time.Time) {
 	}
 	loadStoredRows(t, m)
 	m.triage = true
+	// Stored, not only set on the model: a switch on only by default holds its
+	// first send for the notice (defaultnotice.go).
 	m.jevFinishCheck = true
-	m.cfg.FinishCheck.Closeout = true
+	if err := m.store.SetSetting(store.FinishCheckSetting, "on"); err != nil {
+		t.Fatal(err)
+	}
+	m.refreshFinishCheckWaits()
+	m.cfg.FinishCheck.Closeout = new(true)
 	m.jevSavedKey, m.clefSavedKey = "fake-saved-jev-key", "fake-saved-clef-key"
 	if m.conversation == nil {
 		m.conversation = &conversationView{}
@@ -174,7 +180,7 @@ func TestNoFinishHoldWhereTheCheckCannotHelp(t *testing.T) {
 		disturb func(m *Model, sess *store.Session)
 	}{
 		{"check off", func(m *Model, _ *store.Session) { m.jevFinishCheck = false }},
-		{"close-out off", func(m *Model, _ *store.Session) { m.cfg.FinishCheck.Closeout = false }},
+		{"close-out off", func(m *Model, _ *store.Session) { m.cfg.FinishCheck.Closeout = new(false) }},
 		{"collect only", func(m *Model, _ *store.Session) { m.cfg.FinishCheck.CollectOnly = true }},
 		{"no key", func(m *Model, _ *store.Session) { m.jevSavedKey, m.clefSavedKey = "", "" }},
 		{"no transcripts", func(m *Model, _ *store.Session) { m.conversation = nil }},

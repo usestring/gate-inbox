@@ -637,6 +637,7 @@ func (m *Model) persistSettings() tea.Cmd {
 	}
 	m.persistExperiments()
 	m.jevFinishCheck = m.settings.jevFinishCheck
+	m.refreshFinishCheckWaits()
 	m.autoPlacement = m.settings.autoPlacement
 	m.autoGroupOn = m.settings.autoGroupOn
 	if m.jevCopyOn != m.settings.jevCopyOn {

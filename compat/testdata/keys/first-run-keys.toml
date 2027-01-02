@@ -29,7 +29,7 @@
 # next_pane           = ["ctrl+down", "ctrl+alt+down"]  # next pane in list order, from any screen
 # rescind_submission  = ["alt+z"]  # undo the latest submission while its turn is active
 # jump_attention      = ["tab"]  # enter the next session waiting on you
-# jump_waiting        = []  # enter the next waiting session
+# jump_waiting        = [";"]  # enter the next waiting session
 # jump_finished       = []  # enter the next finished session
 # jump_errored        = []  # enter the next errored or dead session
 # jump_idle           = []  # enter the next idle session
@@ -58,7 +58,7 @@
 # reviews_tab         = ["ctrl+]"]  # switch between Sessions and Reviews
 # combined_views      = ["ctrl+alt+]"]  # show Sessions and Reviews together
 # approvals_view      = ["ctrl+alt+y"]  # approvals: every child waiting on an Approval question
-# switch_account      = ["alt+a"]  # switch its account: restarts it on its own conversation
+# switch_account      = ["alt+a", "a"]  # switch its account: restarts it on its own conversation
 # restart             = []  # restart it on an empty context
 # restart_with        = []  # restart it with extra flags…
 # archive             = ["ctrl+x"]  # kill it and file the row
@@ -89,20 +89,20 @@
 # show_all_work       = []  # show every pull request and ticket, not the first few
 # status_filter       = ["ctrl+w"]  # filter to what needs attention
 # tool_filter         = ["ctrl+y"]  # filter to one CLI, or show all
-# triage              = ["ctrl+i", "alt+="]  # triage this group as one queue
+# triage              = ["ctrl+i", "alt+=", "i"]  # triage this group as one queue
 # triage_content      = ["alt+]"]  # cycle triage: sessions, reviews, or both
 # toggle_conversation = ["f3"]  # show full / shortened conversation
 # empty_groups        = []  # hide / show empty groups
 # recent_sort         = []  # sort by your last interaction / back to the previous order
 # fold_all            = ["F"]  # fold / unfold everything
-# archived_view       = []  # archived view
+# archived_view       = ["y"]  # archived view
 # search              = ["ctrl+f"]  # fuzzy session search
 # clear_search        = []  # clear the search
 # resize_split        = []  # resize the split
 # settings            = ["ctrl+s"]  # settings
 # refresh_clis        = []  # refresh installed CLIs: look on PATH again for each agent CLI
 # toggle_chrome       = []  # hide / show the key hints along the foot
-# toggle_rail         = []  # hide / show the list beside the pane
+# toggle_rail         = ["p"]  # hide / show the list beside the pane
 # fold_rail_details   = ["ctrl+alt+s"]  # collapse / expand the details panel under the list
 # fold_rail_system    = ["ctrl+alt+c"]  # collapse / expand the system panel under the list
 # fold_rail_sessions  = ["ctrl+alt+k"]  # collapse / expand the sessions queue with both shown
@@ -110,7 +110,7 @@
 # expand_recovery     = ["ctrl+alt+e"]  # expand / shrink the recovery card over the pane
 # quota_graph         = ["ctrl+alt+u"]  # quota graph: pin spend per hour → stop-now → close
 # legend_peek         = ["ctrl+/"]  # peek at every available key
-# quick_actions       = ["ctrl+k"]  # quick actions: find any action by name, run it, see its key
+# quick_actions       = ["ctrl+k", ":"]  # quick actions: find any action by name, run it, see its key
 # remote_sessions     = []  # browse remote sessions by host
 # help                = ["ctrl+h"]  # this key map (cannot be unbound)
 # quit                = ["ctrl+q", "ctrl+alt+q"]  # quit (sessions keep running) (cannot be unbound)

@@ -61,11 +61,12 @@ func TestRebindingTheArchivedViewMovesEveryHintToIt(t *testing.T) {
 	}
 }
 
-// Unbound, which is the default, a badge names the palette route rather than
-// a key nobody holds -- and with the palette unbound too, its label alone.
+// Unbound, a badge names the palette route rather than a key nobody holds --
+// and with the palette unbound too, its label alone.
 func TestAnUnboundWayOutNamesQuickActionsOrNothing(t *testing.T) {
 	m := buildModel(t)
 	m.width, m.height = 120, 40
+	m.keys, _ = m.km().Rebind(keymap.ContextList, keymap.ArchivedView, nil)
 	m.showArchived = true
 	rail := ansi.Strip(railLinesText(m.railLines(36, m.listBodyHeight())))
 	if !strings.Contains(rail, "ctrl+k archived view back to active") {

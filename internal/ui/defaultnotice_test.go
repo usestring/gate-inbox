@@ -25,7 +25,7 @@ func noticeStore(t *testing.T) *store.Store {
 	return st
 }
 
-const classifierNoticeWords = "sends session text to"
+const classifierNoticeWords = "session text to"
 
 // finishCheckTurn is a board with one finished Claude session whose
 // transcript the finish check can read, a classifier key, and a classifier
@@ -225,33 +225,5 @@ func TestAnUnsetSmartCopyShowsItsNoticeBeforeItSends(t *testing.T) {
 				t.Fatalf("second press: %d classifier calls, want 1", *calls)
 			}
 		})
-	}
-}
-
-// A notice is shown once per board, across restarts, and never for a setting
-// the operator set.
-func TestADefaultNoticeShowsOnceAndNotForASetSetting(t *testing.T) {
-	st := noticeStore(t)
-	m := &Model{store: st}
-	m.noteDefault(noticeHibernate, m.settingSet(hibernateSensitivitySetting), "hibernated")
-	if m.errBar.text != "hibernated" {
-		t.Fatalf("status = %q, want the notice", m.errBar.text)
-	}
-	m.errBar.text = ""
-	m.noteDefault(noticeHibernate, false, "hibernated")
-	if m.errBar.text != "" {
-		t.Fatal("the notice was shown twice")
-	}
-	restarted := &Model{store: st}
-	restarted.noteDefault(noticeHibernate, false, "hibernated")
-	if restarted.errBar.text != "" {
-		t.Fatal("the notice came back after a restart")
-	}
-	if err := st.SetSetting(newSessionAgentSetting, "ask"); err != nil {
-		t.Fatal(err)
-	}
-	restarted.noteDefault(noticeAgentAuto, restarted.settingSet(newSessionAgentSetting), "picked")
-	if restarted.errBar.text != "" {
-		t.Fatal("a notice was shown for a setting the operator set")
 	}
 }

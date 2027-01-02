@@ -194,8 +194,12 @@ func (m *Model) classifierNoticeText() string {
 	if subject == "" {
 		subject = "this"
 	}
-	return fmt.Sprintf("%s sends session text to %s · %s → Experimental features turns %s off",
-		upperFirst(subject), m.classifierProvider().Name(), m.settingsKey(), plural(len(features), "it", "them"))
+	verb := "sends"
+	if len(features) > 1 {
+		verb = "send"
+	}
+	return fmt.Sprintf("%s %s session text to %s · %s → Experimental features turns %s off",
+		upperFirst(subject), verb, m.classifierProvider().Name(), m.settingsKey(), plural(len(features), "it", "them"))
 }
 
 // prFeedbackActs reports whether a PR refresh carries something PR feedback
@@ -247,10 +251,26 @@ func (m *Model) notePRFeedback() {
 
 // noteAutoAgent raises the automatic agent choice notice the first time the
 // board picks a new session's CLI for an operator who never set
-// new_session_agent.
+// new_session_agent. The launch's own line, when it left one, says why that
+// CLI and where it started, so the hint is added to it rather than
+// replacing it.
 func (m *Model) noteAutoAgent(name string) {
+	text := fmt.Sprintf("The board picked %s for this session", name)
+	if m.errBar.worked() && m.errBar.text != "" {
+		text = m.errBar.text
+	}
 	m.noteDefault(noticeAgentAuto, m.settingSet(newSessionAgentSetting),
-		fmt.Sprintf("The board picked %s for this session · %s → new session agent lets you pick each time", name, m.settingsKey()))
+		text+" · "+m.settingsKey()+" → new session agent lets you pick each time")
+}
+
+// noteAutoLanding raises the automatic agent notice once a launch the board
+// chose a CLI for has landed and focused its session.
+func (m *Model) noteAutoLanding(run instantSpawnRun) {
+	if run.gen == 0 || run.gen != m.autoNoticeGen {
+		return
+	}
+	m.autoNoticeGen = 0
+	m.noteAutoAgent(run.toolName)
 }
 
 // noteReadyAgent raises the ready agent notice once the warmer, which runs

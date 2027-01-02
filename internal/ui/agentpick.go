@@ -402,6 +402,7 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 				logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 				m.autoRouting = true
 				m.beginPlacingStart(msg.gen, msg.name)
+				m.autoNoticeGen = msg.gen
 				m.placing.status = "starting on " + host + "…"
 				return m, m.launchOnHostGen(host, sessioncmd.HostLaunchRequest{Tool: msg.name, Prompt: prompt}, msg.name, msg.gen)
 			})
@@ -409,24 +410,25 @@ func (m *Model) finishAutoRoute(msg autoRouteMsg) (tea.Model, tea.Cmd) {
 		}
 		logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "host", host)
 		m.autoRouting = true
-		m.noteAutoAgent(msg.name)
 		return m, m.launchOnHost(host, sessioncmd.HostLaunchRequest{Tool: msg.name}, msg.name)
 	}
 	if m.placingLive(msg.gen) {
 		m.placing.tool = msg.name
 		model, cmd := m.decidePlacing("starting here", false, func(prompt string) (tea.Model, tea.Cmd) {
 			logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
-			return m.spawnInstantWithPromptGen(msg.name, group, "", "", "", prompt, msg.gen, autoStatus(msg.reason, msg.name, closed, false))
+			model, cmd := m.spawnInstantWithPromptGen(msg.name, group, "", "", "", prompt, msg.gen, autoStatus(msg.reason, msg.name, closed, false))
+			m.autoNoticeGen = m.placing.gen
+			return model, cmd
 		})
 		return model, cmd
 	}
 	logging.Info("auto route chose", "tool", msg.name, "reason", msg.reason, "group", group, "closed_group", closed)
 	model, cmd := m.spawnInstantIn(msg.name, group)
+	m.autoNoticeGen = m.placing.gen
 	if m.errBar.text == "" {
 		if text := autoStatus(msg.reason, msg.name, closed, false); text != "" {
 			m.reportDone(text)
 		}
-		m.noteAutoAgent(msg.name)
 	}
 	return model, cmd
 }

@@ -329,6 +329,7 @@ func (m *Model) finishInstantSpawn(msg spawnInstantDoneMsg) (tea.Model, tea.Cmd)
 	if msg.run.doneNote != "" && m.errBar.text == "" {
 		m.reportDone(msg.run.doneNote)
 	}
+	m.noteAutoLanding(msg.run)
 	return model, cmd
 }
 

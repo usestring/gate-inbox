@@ -821,9 +821,6 @@
  1 a:sess-18:PR:example-org/sample-repo#7018
  1 a:sess-18:TICKET:ABC-100318
  0 s:sess-11
- 0 s:sess-17
- 0 s:sess-10
- 0 s:sess-3
  0 s:sess-21
  0 s:sess-14
  0 s:sess-7
@@ -832,6 +829,9 @@
  0 s:sess-6
  1 a:sess-6:PR:example-org/sample-repo#7006
  1 a:sess-6:TICKET:ABC-100306
+ 0 s:sess-17
+ 0 s:sess-10
+ 0 s:sess-3
  0 s:sess-19
  0 s:sess-5
 === lineage/200x50/searching

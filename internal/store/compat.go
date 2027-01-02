@@ -38,6 +38,7 @@ var migrationCompatible = map[int64]bool{
 	13: true, // four new tables
 	14: true, // a column with a default
 	15: true, // a new table
+	16: true, // a column with a default
 }
 
 // migrationRunsWithout says, for every migration this build carries, whether
@@ -71,6 +72,7 @@ var migrationRunsWithout = map[int64]bool{
 	13: true, // no repository catalog: short names resolve as before; see hasRepoCatalog
 	14: true, // sessions cannot snooze themselves; see hasSelfSnooze
 	15: true, // sessions cannot schedule follow-ups; see hasFollowUps
+	16: true, // the child sweep files no exited child on its report alone; see hasExitedAtRest
 }
 
 // runsBehind reports whether this build can work on a database in state,
